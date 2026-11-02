@@ -267,6 +267,59 @@ def _read_input(target: dict) -> tuple[list[str] | None, str]:
         return None, ""
 
 
+# Orca sometimes reports no agentIdentity for a live Claude Code or Codex session, so cb falls back
+# to the screen. Only the agent's own footer may sit below its input box; a shell line or a shell
+# draft there (a stale agent screen after the agent exited) never counts.
+CODEX_NONINTERACTIVE = {"exec", "e", "review", "app-server", "mcp", "mcp-server", "login", "logout",
+                        "completion", "sandbox", "debug", "apply", "a", "proto", "generate-ts", "help"}
+
+
+def _codex_is_headless(argv: list[bytes]) -> bool:
+    """True when any argument after the codex binary is a non-interactive subcommand. Checking every
+    argument (not only the first positional) avoids parsing option values; a false refusal is safe."""
+    start = next((k + 1 for k, a in enumerate(argv) if Path(a.decode(errors="replace")).name == "codex"), len(argv))
+    return any(a.decode(errors="replace") in CODEX_NONINTERACTIVE for a in argv[start:])
+
+
+def _local_agent_process(handle: str) -> bool:
+    """True when this machine runs a live interactive Claude Code or Codex process that owns the
+    Orca terminal itself. Orca exports ORCA_TERMINAL_HANDLE into every process it starts in that
+    terminal, so the processes carrying it are known. The agent must sit on the same tty as the
+    terminal's own root process (not inside tmux or another pty), be in that tty's foreground
+    process group, and not be a headless job. Orca reports no agentIdentity for agents started by
+    `orca terminal create --command`; this proves them from the process table instead. Linux only
+    (it reads /proc): on macOS it finds nothing and returns False, so cb keeps refusing there."""
+    want = f"ORCA_TERMINAL_HANDLE={handle}".encode()
+    procs = {}
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if want not in (proc / "environ").read_bytes().split(b"\0"):
+                continue
+            argv = (proc / "cmdline").read_bytes().split(b"\0")
+            # stat after the command name: state ppid pgrp session tty_nr tpgid ...
+            f = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+            procs[int(proc.name)] = (argv, f[0], int(f[1]), int(f[2]), int(f[4]), int(f[5]))
+        except (OSError, IndexError, ValueError):
+            continue
+    root_ttys = {tty for argv, st, ppid, pgrp, tty, tpgid in procs.values() if ppid not in procs and tty}
+    for argv, state, ppid, pgrp, tty, tpgid in procs.values():
+        names = [Path(a.decode(errors="replace")).name for a in argv[:2]]
+        args = set(argv[1:])
+        if "claude" in names:
+            # headless claude: --print, or -p alone or inside a short-flag group such as -pc
+            if b"--print" in args or any(a.startswith(b"-") and not a.startswith(b"--") and b"p" in a[1:]
+                                         for a in args):
+                continue
+        elif "codex" in names:
+            if _codex_is_headless(argv):
+                continue  # headless codex
+        else:
+            continue
+        if state not in ("T", "t", "Z", "X") and tty in root_ttys and pgrp == tpgid:
+            return True
+    return False
+
+
 def _agent_running(target: dict) -> bool | str | None:
     """True/False for an agent in the terminal, CLOSED for a closed terminal, None if unknown."""
     out = run_orca("terminal", "show", *env_args(target["machine"]), "--terminal", target["terminal"], "--json")
@@ -275,9 +328,11 @@ def _agent_running(target: dict) -> bool | str | None:
         if (reply.get("error") or {}).get("code") == "terminal_handle_stale":
             return CLOSED
         result = reply["result"]
-        return bool((result.get("terminal") or result).get("agentIdentity"))
+        if (result.get("terminal") or result).get("agentIdentity"):
+            return True
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
+    return target["machine"] == MACHINE and _local_agent_process(target["terminal"])
 
 
 def _input_line(tail: list[str]) -> tuple[int, str] | None:
@@ -562,6 +617,8 @@ def cmd_send(a: argparse.Namespace) -> None:
     target = next((e for e in entries if e["label"] == a.label), None)
     if not target:
         sys.exit(f"cb: no session is registered as {a.label}; run `cb who`. Not sent.")
+    if target["state"] == "shell" and _agent_running(target) is True:
+        target["state"] = "idle"  # Orca lost the agent identity, but the screen shows a live agent
     if target["state"] in ("gone", "shell"):
         sys.exit(f"cb: {a.label}'s terminal is {'gone' if target['state'] == 'gone' else 'a shell with no agent'}; "
                  f"ask it to re-register. Not sent.")
