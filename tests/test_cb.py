@@ -1,0 +1,185 @@
+"""Tests for bin/cb's handle healing, session backfill and revive. Run: python3 -m unittest discover tests"""
+
+import argparse
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+REG = tempfile.mkdtemp(prefix="cb-test-registry-")  # never the live registry
+os.environ.update(CB_REGISTRY=REG, CB_CONFIG=os.devnull, CB_MACHINE="wsl01")
+loader = importlib.machinery.SourceFileLoader("cb", str(ROOT / "bin" / "cb"))
+spec = importlib.util.spec_from_loader("cb", loader)
+cb = importlib.util.module_from_spec(spec)
+loader.exec_module(cb)
+
+RECORDED = json.loads((ROOT / "tests" / "fixtures" / "cb_terminal_list.json").read_text())
+TERMS = {t["handle"]: t for t in RECORDED["result"]["terminals"]}
+
+
+def entry(label, terminal, session="", agent="", **more):
+    return {"label": label, "machine": "wsl01", "terminal": terminal, "scope": "test",
+            "session": session, "agent": agent, **more}
+
+
+class ResolveTerminal(unittest.TestCase):
+    def test_live_handle_is_kept(self):
+        self.assertEqual(cb.resolve_terminal(entry("wsl01/builder", "term_new-orch"), TERMS, set()),
+                         ("term_new-orch", ""))
+
+    def test_stale_handle_one_title_match(self):
+        handle, how = cb.resolve_terminal(entry("wsl01/orchestrator", "term_old"), TERMS, set())
+        self.assertEqual((handle, how), ("term_new-orch", "found by tab title"))
+
+    def test_disconnected_handle_counts_as_stale(self):
+        handle, how = cb.resolve_terminal(entry("wsl01/builder", "term_old-dead"), TERMS, set())
+        self.assertEqual(handle, "term_new-builder")
+
+    def test_two_title_matches_never_guess(self):
+        handle, how = cb.resolve_terminal(entry("wsl01/twin", "term_old"), TERMS, set())
+        self.assertIsNone(handle)
+        self.assertIn("2 tabs", how)
+
+    def test_zero_matches(self):
+        handle, how = cb.resolve_terminal(entry("wsl01/vanished", "term_old-dead", "s1"), TERMS, set(),
+                                          lambda h: None)
+        self.assertIsNone(handle)
+        self.assertIn("no tab titled", how)
+
+    def test_falls_back_to_session_id(self):
+        handle, how = cb.resolve_terminal(entry("wsl01/renamed", "term_old", "s1"), TERMS, set(),
+                                          {"term_new-noid": "s1"}.get)
+        self.assertEqual((handle, how), ("term_new-noid", "found by agent session id"))
+
+    def test_empty_session_id_never_matches_by_session(self):
+        handle, _ = cb.resolve_terminal(entry("wsl01/renamed", "term_old", ""), TERMS, set(), lambda h: "")
+        self.assertIsNone(handle)
+
+    def test_handle_held_by_another_entry_is_skipped(self):
+        handle, _ = cb.resolve_terminal(entry("wsl01/orchestrator", "term_old"), TERMS, {"term_new-orch"})
+        self.assertIsNone(handle)
+
+
+class Registry(unittest.TestCase):
+    def setUp(self):
+        for f in Path(REG).glob("*.json"):
+            f.unlink()
+        self.patches = [mock.patch.object(cb, "sync"), mock.patch.object(cb, "REMOTES", {}),
+                        mock.patch.object(cb, "run_orca", side_effect=AssertionError("no Orca calls"))]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def stored(self, label):
+        return json.loads((Path(REG) / f"{label.replace('/', '__')}.json").read_text())
+
+    def test_stale_handle_is_healed_and_saved(self):
+        cb.save(entry("wsl01/orchestrator", "term_old", "s1", "claude"))
+        with mock.patch.object(cb, "terminals", return_value=TERMS), \
+                mock.patch.object(cb, "_local_agent", return_value=None):
+            entries, _ = cb.live_roster()
+        self.assertEqual(entries[0]["state"], "idle")
+        self.assertIn("registry updated", entries[0]["heal"])
+        self.assertEqual(self.stored("wsl01/orchestrator")["terminal"], "term_new-orch")
+        self.assertNotIn("state", self.stored("wsl01/orchestrator"))
+        cb.sync.assert_called_with("push")
+
+    def test_ambiguous_title_is_reported_not_saved(self):
+        cb.save(entry("wsl01/twin", "term_old"))
+        with mock.patch.object(cb, "terminals", return_value=TERMS), \
+                mock.patch.object(cb, "_local_agent", return_value=None):
+            entries, _ = cb.live_roster()
+        self.assertEqual(entries[0]["state"], "gone")
+        self.assertTrue(entries[0]["ambiguous"])
+        self.assertEqual(self.stored("wsl01/twin")["terminal"], "term_old")
+
+    def test_no_terminal_list_heals_nothing(self):
+        cb.save(entry("wsl01/orchestrator", "term_old"))
+        with mock.patch.object(cb, "terminals", return_value={}):
+            entries, _ = cb.live_roster()
+        self.assertTrue(entries[0]["ambiguous"])
+        self.assertEqual(self.stored("wsl01/orchestrator")["terminal"], "term_old")
+
+    def test_empty_session_is_backfilled(self):
+        cb.save(entry("wsl01/builder", "term_new-builder"))
+        seen = {"agent": "claude", "session": "s9", "cwd": "/w"}
+        with mock.patch.object(cb, "terminals", return_value=TERMS), \
+                mock.patch.object(cb, "_local_agent", return_value=seen):
+            entries, _ = cb.live_roster()
+        self.assertEqual(entries[0]["state"], "idle")  # Orca lost the identity; the process runs
+        self.assertEqual({k: self.stored("wsl01/builder")[k] for k in seen}, seen)
+
+    def test_register_stores_codex_session_over_inherited_claude(self):
+        env = {"ORCA_TERMINAL_HANDLE": "term_x", "CODEX_THREAD_ID": "c1", "CLAUDE_CODE_SESSION_ID": "k1"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(cb, "run_orca", return_value=""), \
+                redirect_stdout(io.StringIO()):
+            cb.cmd_register(argparse.Namespace(label="wsl01/reg", scope="s", session=None))
+        saved = self.stored("wsl01/reg")
+        self.assertEqual((saved["agent"], saved["session"], saved["cwd"]), ("codex", "c1", os.getcwd()))
+
+
+class ReviveDryRun(unittest.TestCase):
+    """revive --dry-run over the recorded post-restart terminal list; nothing is typed or created."""
+
+    def setUp(self):
+        for f in Path(REG).glob("*.json"):
+            f.unlink()
+        for e in [entry("wsl01/orchestrator", "term_old1", "s-orch", "claude", cwd="/w"),
+                  entry("wsl01/builder", "term_old2", "s-build", "claude", cwd="/w a"),
+                  entry("wsl01/typing", "term_old3", "s-type", "claude"),
+                  entry("wsl01/twin", "term_old4", "s-twin", "claude"),
+                  entry("wsl01/vanished", "term_old-dead", "s-gone", "codex"),
+                  entry("wsl01/noid", "term_new-noid")]:
+            cb.save(e)
+        screens = {"term_new-builder": (["$ claude", "Failed to connect to bus", "wdong@box:~/w$ "], ""),
+                   "term_new-typing": (["wdong@box:~/w$ git sta"], "")}
+
+        self.patches = [
+            mock.patch.object(cb, "sync"), mock.patch.object(cb, "REMOTES", {}),
+            mock.patch.object(cb, "terminals", return_value=TERMS),
+            mock.patch.object(cb, "_local_agent", return_value=None),
+            mock.patch.object(cb, "_agent_running", return_value=False),
+            mock.patch.object(cb, "_read_input", side_effect=lambda t: screens.get(t["terminal"], (None, ""))),
+            mock.patch.object(cb, "run_orca", side_effect=AssertionError("dry run must not call Orca")),
+            mock.patch.object(cb, "QUEUE_DIR", Path(REG) / "queue"),
+        ]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def test_table(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cb.cmd_revive(argparse.Namespace(labels=[], all=True, dry_run=True))
+        rows = {line.split()[0]: line.split(None, 2)[1:] for line in out.getvalue().splitlines()}
+        self.assertEqual(rows["wsl01/orchestrator"][0], "skipped")  # healed onto a running agent
+        self.assertEqual(rows["wsl01/builder"][0], "would")
+        self.assertIn("into term_new-builder: cd '/w a' && claude --permission-mode auto --effort medium "
+                      "--resume s-build", rows["wsl01/builder"][1])
+        self.assertIn("someone may be typing", rows["wsl01/typing"][1])
+        self.assertIn("not guessing", rows["wsl01/twin"][1])
+        self.assertIn("titled wsl01/vanished: codex --no-daemon", rows["wsl01/vanished"][1])
+        self.assertIn("resume s-gone", rows["wsl01/vanished"][1])
+        self.assertIn("no saved session id", rows["wsl01/noid"][1])
+
+    def test_unknown_label_revives_nothing(self):
+        with self.assertRaises(SystemExit):
+            cb.cmd_revive(argparse.Namespace(labels=["wsl01/nope"], all=False, dry_run=True))
+
+
+if __name__ == "__main__":
+    unittest.main()

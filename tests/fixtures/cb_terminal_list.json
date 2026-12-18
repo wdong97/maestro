@@ -1,0 +1,12 @@
+{
+ "_note": "Shape of `orca terminal list --json` after the 2026-12-18 WSL restart: every handle changed; trimmed to the fields cb reads.",
+ "result": {"terminals": [
+  {"handle": "term_new-orch", "title": "wsl01/orchestrator", "connected": true, "agentIdentity": "claude"},
+  {"handle": "term_new-builder", "title": "wsl01/builder", "connected": true},
+  {"handle": "term_new-typing", "title": "wsl01/typing", "connected": true},
+  {"handle": "term_dup-1", "title": "wsl01/twin", "connected": true},
+  {"handle": "term_dup-2", "title": "\u2733 wsl01/twin", "connected": true},
+  {"handle": "term_old-dead", "title": "wsl01/vanished", "connected": false},
+  {"handle": "term_new-noid", "title": "wsl01/noid", "connected": true}
+ ]}
+}
