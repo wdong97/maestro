@@ -21,6 +21,7 @@ spec = importlib.util.spec_from_loader("cb", loader)
 cb = importlib.util.module_from_spec(spec)
 loader.exec_module(cb)
 cb.QUEUE_DIR = Path(REG) / "queue"  # lock files stay in the temp dir
+cb.IS_MAC = False  # the tests model the WSL box, whatever host runs them
 
 RECORDED = json.loads((ROOT / "tests" / "fixtures" / "cb_terminal_list.json").read_text())
 TERMS = {t["handle"]: t for t in RECORDED["result"]["terminals"]}
@@ -84,8 +85,15 @@ class Helpers(unittest.TestCase):
 
     def test_codex_resume_last_is_not_a_session_id(self):
         argv = [b"codex", b"resume", b"--last"]
-        self.assertEqual(cb._session_id(1, "codex", argv, {}), "")
-        self.assertEqual(cb._session_id(1, "codex", [b"codex", b"resume", b"abc"], {}), "abc")
+        self.assertEqual(cb._session_id(1, "codex", argv, {}), ("", ""))
+        self.assertEqual(cb._session_id(1, "codex", [b"codex", b"resume", b"abc"], {}), ("", "abc"))
+
+    def test_launch_id_never_overwrites_a_saved_session(self):
+        e = entry("wsl01/x", "t", "B", "claude", cwd="/w")
+        self.assertFalse(cb.backfill(e, {"agent": "claude", "session": "", "launched": "A", "cwd": "/w"}))
+        e = entry("wsl01/x", "t", "", "", cwd="")
+        self.assertTrue(cb.backfill(e, {"agent": "claude", "session": "", "launched": "A", "cwd": "/w"}))
+        self.assertEqual(e["session"], "A")
 
     def test_backfill_changes_identity_together(self):
         e = entry("wsl01/x", "t", "old", "claude", cwd="/old")
