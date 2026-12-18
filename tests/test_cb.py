@@ -237,6 +237,13 @@ class ReviveDryRun(unittest.TestCase):
         self.assertIn("resume s-gone", rows["wsl01/vanished"][1])
         self.assertIn("no saved session id", rows["wsl01/noid"][1])
 
+    def test_other_machine_is_left_to_its_own_cb(self):
+        cb.save({**entry("mac01/x", "term_gone", "s-mac", "claude"), "machine": "mac01"})
+        out = io.StringIO()
+        with mock.patch.object(cb, "REMOTES", {"mac01": "mac"}), redirect_stdout(out):
+            cb.cmd_revive(argparse.Namespace(labels=["mac01/x"], all=False, dry_run=True))
+        self.assertIn("run cb revive on mac01", out.getvalue())
+
     def test_busy_shell_is_not_typed_into(self):
         out = io.StringIO()
         with mock.patch.object(cb, "_local_shell_idle", return_value=False), redirect_stdout(out):

@@ -20,6 +20,7 @@
                                    in its tab when that sits at a bare shell prompt, in a new tab
                                    titled with the label when the tab is gone. Never types where an
                                    agent runs or someone is typing. Prints one result per session.
+                                   Each machine revives its own sessions (run it on mac01 for Mac ones).
   cb board [--port 8765]           live HTML dashboard (run on the WSL box)
 
 Labels are <machine>/<scope>, e.g. mac01/merger, wsl01/liaison. Each session is one
@@ -36,6 +37,7 @@ Config: ~/.config/maestro/cb.json (or $CB_CONFIG), all keys optional:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import functools
 import glob
@@ -844,14 +846,13 @@ def resume_command(e: dict) -> str | None:
 
 
 def at_shell_prompt(target: dict) -> bool:
-    """True only for a bare shell prompt on the last screen line, an empty Orca compose box and,
-    on this machine, a shell with nothing running in the foreground."""
+    """True only for a bare shell prompt on the last screen line, an empty Orca compose box and
+    the tab's own shell in the foreground (so not an ssh session or a running command)."""
     tail, draft = _read_input(target)
     lines = [line.rstrip() for line in tail or [] if line.strip()]
     if not lines or draft or not SHELL_PROMPT.match(lines[-1]):
         return False
-    # shortcut: no /proc on macOS, so a local Mac tab gets the screen check alone, like a remote one.
-    return target["machine"] != MACHINE or IS_MAC or _local_shell_idle(target["terminal"])
+    return _local_shell_idle(target["terminal"])
 
 
 def _local_shell_idle(handle: str) -> bool:
@@ -870,26 +871,28 @@ def _local_shell_idle(handle: str) -> bool:
     return len(roots) == 1 and roots[0][1] == roots[0][3]
 
 
-def _came_up(target: dict, cmd: str, new_tab: bool) -> bool:
-    """True once the agent we launched shows: its process here, else (Orca may report no identity
-    for an agent it did not start) an agent prompt at the bottom of the screen, below the command
-    we typed unless the tab is new and has no older screen."""
+def _came_up(target: dict) -> bool | str:
+    """True once Orca or (on Linux) the process table shows the agent. On macOS, an agent prompt at
+    the bottom of a new tab with no Orca identity is reported as PROMPT_ONLY, not as running."""
     if _agent_running(target) is True:
         return True
-    if target["machine"] == MACHINE and not IS_MAC:
+    if not IS_MAC:
         return False
     tail, _ = _read_input(target)
     lines = [line.rstrip() for line in tail or [] if line.strip()]
     found = _input_line(tail or [])
-    typed = [k for k, line in enumerate(tail or []) if cmd[-20:] in line]
-    return bool(found and lines and not SHELL_PROMPT.match(lines[-1])
-                and (new_tab or (typed and found[0] > typed[-1])))
+    return PROMPT_ONLY if found and lines and not SHELL_PROMPT.match(lines[-1]) else False
+
+
+PROMPT_ONLY = "an agent prompt is on screen, but Orca reports no agent there, so cb send may refuse it"
 
 
 def revive_one(e: dict, dry_run: bool) -> tuple[str, str]:
     """(result, detail) for one session; types only into a bare shell prompt or a new tab."""
-    if e["machine"] != MACHINE and e["machine"] not in REMOTES:
-        return "skipped", f"no Orca environment configured for {e['machine']}"
+    if e["machine"] != MACHINE:
+        # Each machine revives its own sessions: only there can cb see the shell and agent processes,
+        # and the label lock then covers every reviver of that session.
+        return "skipped", f"run cb revive on {e['machine']}"
     if e.get("ambiguous"):
         return "skipped", e["heal"]
     if e["state"] in ("busy", "idle"):
@@ -898,7 +901,9 @@ def revive_one(e: dict, dry_run: bool) -> tuple[str, str]:
     if not cmd:
         return "skipped", "no saved session id or agent kind; resume it by hand, then cb register"
     if e["state"] == "shell":
-        with _Lock(_terminal_lock(e)):
+        if IS_MAC:
+            return "skipped", f"cannot confirm the shell is idle on macOS; type it there: {cmd}"
+        with contextlib.nullcontext() if dry_run else _Lock(_terminal_lock(e)):
             running = _agent_running(e)
             if running is not False:
                 return "skipped", "agent running" if running is True else "cannot tell whether an agent runs"
@@ -919,7 +924,7 @@ def revive_one(e: dict, dry_run: bool) -> tuple[str, str]:
             return "failed", "Orca did not create a tab"
     target = {"machine": e["machine"], "terminal": handle}
     deadline = time.time() + REVIVE_WAIT_SECONDS
-    while not _came_up(target, cmd, handle != e["terminal"]):
+    while not (up := _came_up(target)):
         if time.time() > deadline:
             tail, _ = _read_input(target)
             last = next((line.strip() for line in reversed(tail or []) if line.strip()), "")
@@ -927,9 +932,10 @@ def revive_one(e: dict, dry_run: bool) -> tuple[str, str]:
         time.sleep(POLL_SECONDS)
     run_orca("terminal", "rename", *env_args(e["machine"]), "--terminal", handle, "--title", e["label"])
     before, e["terminal"] = dict(DISK[e["label"]]), handle
+    note = "" if up is True else f"; {up}"
     if not save_if(e, before):
-        return "revived", f"{handle}; registry changed meanwhile, so not updated: run cb register there"
-    return "revived", handle
+        return "revived", f"{handle}{note}; registry changed meanwhile, so not updated: run cb register there"
+    return "revived", handle + note
 
 
 def cmd_revive(a: argparse.Namespace) -> None:
