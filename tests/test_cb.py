@@ -20,6 +20,7 @@ loader = importlib.machinery.SourceFileLoader("cb", str(ROOT / "bin" / "cb"))
 spec = importlib.util.spec_from_loader("cb", loader)
 cb = importlib.util.module_from_spec(spec)
 loader.exec_module(cb)
+cb.QUEUE_DIR = Path(REG) / "queue"  # lock files stay in the temp dir
 
 RECORDED = json.loads((ROOT / "tests" / "fixtures" / "cb_terminal_list.json").read_text())
 TERMS = {t["handle"]: t for t in RECORDED["result"]["terminals"]}
@@ -63,9 +64,35 @@ class ResolveTerminal(unittest.TestCase):
         handle, _ = cb.resolve_terminal(entry("wsl01/renamed", "term_old", ""), TERMS, set(), lambda h: "")
         self.assertIsNone(handle)
 
+    def test_title_and_session_pointing_at_different_tabs_never_guess(self):
+        handle, how = cb.resolve_terminal(entry("wsl01/builder", "term_old", "s1"), TERMS, set(),
+                                          {"term_new-noid": "s1"}.get)
+        self.assertIsNone(handle)
+        self.assertIn("not guessing", how)
+
     def test_handle_held_by_another_entry_is_skipped(self):
         handle, _ = cb.resolve_terminal(entry("wsl01/orchestrator", "term_old"), TERMS, {"term_new-orch"})
         self.assertIsNone(handle)
+
+
+class Helpers(unittest.TestCase):
+    def test_bare_shell_prompt(self):
+        for line in ("wdong@box:~/w$", "user@mac dir %", "root@box:/#"):
+            self.assertTrue(cb.SHELL_PROMPT.match(line), line)
+        for line in ("wdong@box:~$ echo 100%", "wdong@box:~$ ls", "db=#", ">>>", "\u276f", "Failed to connect to bus"):
+            self.assertFalse(cb.SHELL_PROMPT.match(line), line)
+
+    def test_codex_resume_last_is_not_a_session_id(self):
+        argv = [b"codex", b"resume", b"--last"]
+        self.assertEqual(cb._session_id(1, "codex", argv, {}), "")
+        self.assertEqual(cb._session_id(1, "codex", [b"codex", b"resume", b"abc"], {}), "abc")
+
+    def test_backfill_changes_identity_together(self):
+        e = entry("wsl01/x", "t", "old", "claude", cwd="/old")
+        self.assertTrue(cb.backfill(e, {"agent": "codex", "session": "new", "cwd": ""}))
+        self.assertEqual((e["agent"], e["session"], e["cwd"]), ("codex", "new", ""))
+        e = entry("wsl01/x", "t", "old", "claude", cwd="/old")
+        self.assertFalse(cb.backfill(e, {"agent": "codex", "session": "", "cwd": "/new"}))
 
 
 class Registry(unittest.TestCase):
