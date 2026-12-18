@@ -227,9 +227,12 @@ def cmd_register(a: argparse.Namespace) -> None:
     # Run inside the agent's own shell, so its session id is in the environment; Codex first,
     # since a Codex started from a Claude shell inherits Claude's id too.
     codex, claude = os.environ.get("CODEX_THREAD_ID"), os.environ.get("CLAUDE_CODE_SESSION_ID")
+    agent = "codex" if codex else "claude" if claude else ""
+    seen = _local_agent(term) or {}
     entry = {
         "label": a.label, "machine": MACHINE, "terminal": term, "scope": a.scope,
-        "session": a.session or codex or claude or "", "agent": "codex" if codex else "claude" if claude else "",
+        "session": a.session or codex or claude or "", "agent": agent,
+        "flags": seen.get("flags", []) if seen.get("agent") == agent else [],
         "cwd": os.getcwd(), "registered_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     with _Lock(QUEUE_DIR / "registry.lock"):
@@ -442,8 +445,29 @@ def _local_agent(handle: str) -> dict | None:
             except OSError:
                 cwd = ""
             current, launched = _session_id(pid, kind, argv, procs)
-            return {"agent": kind, "session": current, "launched": launched, "cwd": cwd}
+            return {"agent": kind, "session": current, "launched": launched, "cwd": cwd,
+                    "flags": launch_flags(kind, [a.decode(errors="replace") for a in argv[1:] if a])}
     return None
+
+
+def launch_flags(kind: str, args: list[str]) -> list[str]:
+    """The agent's launch flags without the session it resumed and without Orca's per-pane
+    `-c shell_environment_policy.set.ORCA_*` settings (the old tab's; the new shell exports its own)."""
+    out, k = [], 0
+    while k < len(args):
+        a = args[k]
+        if kind == "codex" and not a.startswith("-") and (k == 0 or args[k - 1] != "-c"):
+            break  # a subcommand such as `resume <id>` ends the flags
+        orca_pair = kind == "codex" and a == "-c" and k + 1 < len(args) and "ORCA_" in args[k + 1]
+        if a in ("--resume", "-r", "--session-id") or orca_pair:
+            k += 2
+            continue
+        if kind == "claude" and a in ("-c", "--continue"):
+            k += 1
+            continue
+        out.append(a)
+        k += 1
+    return out
 
 
 def _session_id(pid: int, kind: str, argv: list[bytes], procs: dict) -> tuple[str, str]:
@@ -833,11 +857,7 @@ def cmd_queue(a: argparse.Namespace) -> None:
 
 
 # ---------------------------------------------------------------- revive
-RESUME = {
-    "claude": "claude --permission-mode auto --effort medium --resume {id}",
-    # Orca's own Codex flags, minus its per-pane ORCA_* settings, which the tab's shell already exports.
-    "codex": "codex --no-daemon -c disable_paste_burst=true -c check_for_update_on_startup=false resume {id}",
-}
+RESUME = {"claude": ["--resume"], "codex": ["resume"]}
 # A bare bash/zsh prompt: a host, path or ~ marker, then the line's only $ % or # at its very end.
 # Anything typed after it (even text ending in % or #) puts a second one on the line.
 SHELL_PROMPT = re.compile(r"^[^$%#]*[@:~/][^$%#]*[$%#]$")
@@ -847,7 +867,8 @@ REVIVE_WAIT_SECONDS = 90
 def resume_command(e: dict) -> str | None:
     if not e.get("session") or e.get("agent") not in RESUME:
         return None
-    cmd = RESUME[e["agent"]].format(id=shlex.quote(e["session"]))
+    # The flags the session was launched with (its permission mode among them), else none.
+    cmd = shlex.join([e["agent"], *e.get("flags", []), *RESUME[e["agent"]], e["session"]])
     return f"cd {shlex.quote(e['cwd'])} && {cmd}" if e.get("cwd") else cmd
 
 

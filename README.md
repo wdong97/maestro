@@ -62,7 +62,7 @@ After a WSL or Orca restart, tab handles change and agents may not come back. `c
 finds each session again by its tab title (or its agent session id), fixes the registry and
 says so; it never guesses when no tab or two tabs match. A tab with no agent running shows as
 `shell (agent not running)`. `cb revive --all --dry-run` lists what it would relaunch; without
-`--dry-run` it resumes each agent with its saved session id, in its tab when that sits at a bare
+`--dry-run` it resumes each agent with its saved session id and launch flags, in its tab when that sits at a bare
 shell prompt or in a new tab named after the session, and never types where someone is.
 Each machine revives its own sessions, so run it on the Mac for `mac01/...` ones.
 `cb register` saves the Claude or Codex session id for this; `python3 -m unittest discover tests`

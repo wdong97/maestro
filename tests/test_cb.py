@@ -95,6 +95,13 @@ class Helpers(unittest.TestCase):
         self.assertTrue(cb.backfill(e, {"agent": "claude", "session": "", "launched": "A", "cwd": "/w"}))
         self.assertEqual(e["session"], "A")
 
+    def test_launch_flags_keep_mode_drop_session_and_orca_pane(self):
+        codex = ["--no-daemon", "-c", "shell_environment_policy.set.ORCA_TERMINAL_HANDLE='term_old'",
+                 "-c", "disable_paste_burst=true", "resume", "01a2"]
+        self.assertEqual(cb.launch_flags("codex", codex), ["--no-daemon", "-c", "disable_paste_burst=true"])
+        claude = ["--permission-mode", "plan", "--effort", "medium", "--resume", "ea90"]
+        self.assertEqual(cb.launch_flags("claude", claude), ["--permission-mode", "plan", "--effort", "medium"])
+
     def test_backfill_changes_identity_together(self):
         e = entry("wsl01/x", "t", "old", "claude", cwd="/old")
         self.assertTrue(cb.backfill(e, {"agent": "codex", "session": "new", "cwd": ""}))
@@ -204,7 +211,7 @@ class ReviveDryRun(unittest.TestCase):
         for f in Path(REG).glob("*.json"):
             f.unlink()
         for e in [entry("wsl01/orchestrator", "term_old1", "s-orch", "claude", cwd="/w"),
-                  entry("wsl01/builder", "term_old2", "s-build", "claude", cwd="/w a"),
+                  entry("wsl01/builder", "term_old2", "s-build", "claude", cwd="/w a", flags=["--effort", "high"]),
                   entry("wsl01/typing", "term_old3", "s-type", "claude"),
                   entry("wsl01/twin", "term_old4", "s-twin", "claude"),
                   entry("wsl01/vanished", "term_old-dead", "s-gone", "codex"),
@@ -237,11 +244,11 @@ class ReviveDryRun(unittest.TestCase):
         rows = {line.split()[0]: line.split(None, 2)[1:] for line in out.getvalue().splitlines()}
         self.assertEqual(rows["wsl01/orchestrator"][0], "skipped")  # healed onto a running agent
         self.assertEqual(rows["wsl01/builder"][0], "would")
-        self.assertIn("into term_new-builder: cd '/w a' && claude --permission-mode auto --effort medium "
-                      "--resume s-build", rows["wsl01/builder"][1])
+        self.assertIn("into term_new-builder: cd '/w a' && claude --effort high --resume s-build",
+                      rows["wsl01/builder"][1])  # its own launch flags, no forced mode
         self.assertIn("someone may be typing", rows["wsl01/typing"][1])
         self.assertIn("not guessing", rows["wsl01/twin"][1])
-        self.assertIn("titled wsl01/vanished: codex --no-daemon", rows["wsl01/vanished"][1])
+        self.assertIn("titled wsl01/vanished: codex resume s-gone", rows["wsl01/vanished"][1])  # no flags known
         self.assertIn("resume s-gone", rows["wsl01/vanished"][1])
         self.assertIn("no saved session id", rows["wsl01/noid"][1])
 
