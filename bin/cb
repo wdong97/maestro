@@ -300,8 +300,7 @@ def live_roster(write: bool = True) -> list[dict]:
         before = e.get("terminal")
         if ts is not None:
             handle, how = resolve_terminal(e, ts, taken - {before},
-                                           (lambda h: (agent_in(h) or {}).get("session") or
-                                                      (agent_in(h) or {}).get("launched")) if local else None)
+                                           (lambda h: (agent_in(h) or {}).get("session")) if local else None)
             if handle and how:
                 e["heal"] = f"tab handle changed ({how}): {before} -> {handle}" + ("; registry updated" if write else "")
                 taken.add(handle)
@@ -451,8 +450,9 @@ def _session_id(pid: int, kind: str, argv: list[bytes], procs: dict) -> tuple[st
     """(current, launched): the agent's session id from its children's environment (current, even
     after /clear), and the one in its own `--resume <id>` / `resume <id>` arguments; "" if unseen."""
     key = b"CLAUDE_CODE_SESSION_ID=" if kind == "claude" else b"CODEX_THREAD_ID="
-    current = next((v[len(key):].decode(errors="replace") for row in procs.values() if row[2] == pid
-                    for v in row[6] if v.startswith(key)), "")
+    ids = {v[len(key):].decode(errors="replace") for row in procs.values() if row[2] == pid
+           for v in row[6] if v.startswith(key)}
+    current = ids.pop() if len(ids) == 1 else ""  # children that disagree (mid-/clear) prove nothing
     args = [a.decode(errors="replace") for a in argv]
     flag = "--resume" if kind == "claude" else "resume"
     after = args[args.index(flag) + 1] if flag in args[:-1] else ""
@@ -932,10 +932,14 @@ def revive_one(e: dict, dry_run: bool) -> tuple[str, str]:
             out = run_orca("terminal", "create", *env_args(e["machine"]), *where, "--title", e["label"],
                            "--command", cmd, "--keep-open", "--json")
             try:
-                handle = json.loads(out)["result"]["terminal"]["handle"]
+                reply = json.loads(out)
+            except ValueError:
+                return "failed", "no readable reply from Orca; check for a new tab before running again"
+            handle = ((reply.get("result") or {}).get("terminal") or {}).get("handle")
+            if handle:
                 break
-            except (ValueError, KeyError, TypeError):
-                continue
+            if reply.get("ok") is not False:
+                return "failed", "unexpected reply from Orca; check for a new tab before running again"
         else:
             return "failed", "Orca did not create a tab"
     target = {"machine": e["machine"], "terminal": handle}
@@ -975,9 +979,15 @@ def cmd_revive(a: argparse.Namespace) -> None:
             if not mine or on_disk(e["label"]) != DISK[e["label"]]:
                 results.append((e["label"], "skipped", "another cb revive or register changed it; run again"))
                 continue
-            # The batch read is old by now (earlier launches waited): look at the tabs again.
+            if e["machine"] != MACHINE:
+                results.append((e["label"], *revive_one(e, False)))  # skipped: not this machine's
+                continue
+            # The batch read is old by now (earlier launches waited): look at the tabs again, with the
+            # same rules as the first lookup.
             ts = terminals(e["machine"])
-            handle, how = resolve_terminal(e, ts or {}, set()) if ts is not None else (None, "")
+            others = {o.get("terminal") for o in roster() if o["label"] != e["label"]}
+            handle, how = (resolve_terminal(e, ts, others, lambda h: (_local_agent(h) or {}).get("session"))
+                           if ts is not None else (None, ""))
             if ts is None or (not handle and "not guessing" in how):
                 results.append((e["label"], "skipped", how or "Orca did not list the terminals; not guessing"))
                 continue
