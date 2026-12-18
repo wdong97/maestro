@@ -106,10 +106,43 @@ class Registry(unittest.TestCase):
 
     def test_no_terminal_list_heals_nothing(self):
         cb.save(entry("wsl01/orchestrator", "term_old"))
-        with mock.patch.object(cb, "terminals", return_value={}):
+        with mock.patch.object(cb, "terminals", return_value=None):  # Orca did not answer
             entries, _ = cb.live_roster()
         self.assertTrue(entries[0]["ambiguous"])
         self.assertEqual(self.stored("wsl01/orchestrator")["terminal"], "term_old")
+
+    def test_zero_terminals_is_gone_not_ambiguous(self):
+        cb.save(entry("wsl01/orchestrator", "term_old"))
+        with mock.patch.object(cb, "terminals", return_value={}):  # Orca answered: no tabs at all
+            entries, _ = cb.live_roster()
+        self.assertEqual(entries[0]["state"], "gone")
+        self.assertFalse(entries[0]["ambiguous"])
+
+    def test_title_match_running_another_session_is_rejected(self):
+        cb.save(entry("wsl01/orchestrator", "term_old", "s1", "claude"))
+        other = {"agent": "claude", "session": "s2", "cwd": "/w"}
+        with mock.patch.object(cb, "terminals", return_value=TERMS), \
+                mock.patch.object(cb, "_local_agent", return_value=other):
+            entries, _ = cb.live_roster()
+        self.assertEqual(self.stored("wsl01/orchestrator")["terminal"], "term_old")
+        self.assertEqual(self.stored("wsl01/orchestrator")["session"], "s1")
+
+    def test_dry_run_roster_writes_nothing(self):
+        cb.save(entry("wsl01/orchestrator", "term_old"))
+        with mock.patch.object(cb, "terminals", return_value=TERMS), \
+                mock.patch.object(cb, "_local_agent", return_value=None):
+            entries, _ = cb.live_roster(write=False)
+        self.assertEqual(entries[0]["terminal"], "term_new-orch")
+        self.assertEqual(self.stored("wsl01/orchestrator")["terminal"], "term_old")
+        cb.sync.assert_not_called()
+
+    def test_heal_does_not_undo_a_concurrent_unregister(self):
+        cb.save(entry("wsl01/orchestrator", "term_old"))
+        path = Path(REG) / "wsl01__orchestrator.json"
+        with mock.patch.object(cb, "terminals", side_effect=lambda m: path.unlink() or TERMS), \
+                mock.patch.object(cb, "_local_agent", return_value=None):
+            cb.live_roster()
+        self.assertFalse(path.exists())
 
     def test_empty_session_is_backfilled(self):
         cb.save(entry("wsl01/builder", "term_new-builder"))
@@ -153,6 +186,7 @@ class ReviveDryRun(unittest.TestCase):
             mock.patch.object(cb, "_read_input", side_effect=lambda t: screens.get(t["terminal"], (None, ""))),
             mock.patch.object(cb, "run_orca", side_effect=AssertionError("dry run must not call Orca")),
             mock.patch.object(cb, "QUEUE_DIR", Path(REG) / "queue"),
+            mock.patch.object(cb, "_local_shell_idle", return_value=True),
         ]
         for p in self.patches:
             p.start()
@@ -175,6 +209,12 @@ class ReviveDryRun(unittest.TestCase):
         self.assertIn("titled wsl01/vanished: codex --no-daemon", rows["wsl01/vanished"][1])
         self.assertIn("resume s-gone", rows["wsl01/vanished"][1])
         self.assertIn("no saved session id", rows["wsl01/noid"][1])
+
+    def test_busy_shell_is_not_typed_into(self):
+        out = io.StringIO()
+        with mock.patch.object(cb, "_local_shell_idle", return_value=False), redirect_stdout(out):
+            cb.cmd_revive(argparse.Namespace(labels=["wsl01/builder"], all=False, dry_run=True))
+        self.assertIn("someone may be typing", out.getvalue())
 
     def test_unknown_label_revives_nothing(self):
         with self.assertRaises(SystemExit):

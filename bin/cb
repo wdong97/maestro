@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import functools
 import glob
 import html
 import json
@@ -156,12 +157,13 @@ def save(entry: dict) -> None:
 LIVE_FIELDS = ("state", "title", "heal", "ambiguous")
 
 
-def terminals(machine: str) -> dict[str, dict]:
+def terminals(machine: str) -> dict[str, dict] | None:
+    """Orca's terminals by handle; None when Orca did not answer (an empty dict is a real answer)."""
     raw = run_orca("terminal", "list", "--json", *env_args(machine))
     try:
         result = json.loads(raw)["result"]
     except (ValueError, KeyError, TypeError):
-        return {}
+        return None
     rows = result.get("terminals", result) if isinstance(result, dict) else result
     return {t["handle"]: t for t in rows if isinstance(t, dict) and "handle" in t}
 
@@ -238,7 +240,9 @@ def resolve_terminal(entry: dict, terms: dict[str, dict], taken: set, session_of
     if entry.get("terminal") in live:
         return entry["terminal"], ""
     free = [h for h in live if h not in taken]  # a handle another entry holds is not ours
-    titled = [h for h in free if _bare_title(live[h].get("title")) == entry["label"]]
+    # A titled tab visibly running another session is not this one (the title may be reused).
+    titled = [h for h in free if _bare_title(live[h].get("title")) == entry["label"] and not (
+        entry.get("session") and session_of and session_of(h) not in (None, "", entry["session"]))]
     if len(titled) == 1:
         return titled[0], "found by tab title"
     if len(titled) > 1:
@@ -252,43 +256,55 @@ def resolve_terminal(entry: dict, terms: dict[str, dict], taken: set, session_of
     return None, f"terminal gone and no tab titled {entry['label']}"
 
 
-def live_roster() -> list[dict]:
+def live_roster(write: bool = True) -> list[dict]:
+    """The roster with live state. Stale handles are healed and session ids backfilled; with
+    `write` those fixes are saved and pushed, otherwise they stay in memory (a dry run)."""
     entries = roster()
     machines = [MACHINE, *REMOTES]
     with ThreadPoolExecutor(len(machines)) as pool:
         terms = dict(zip(machines, pool.map(terminals, machines)))
     taken = {e.get("terminal") for e in entries}
-    changed = []
+    agent_in = functools.cache(_local_agent)  # one /proc scan per handle per refresh
+    changed = {}  # label -> the handle it had on disk, so a concurrent re-registration wins
     for e in entries:
-        ts = terms.get(e["machine"], {})
-        if ts:  # an empty list means Orca did not answer; heal nothing on no evidence
-            local = e["machine"] == MACHINE
-            handle, how = resolve_terminal(e, ts, taken - {e.get("terminal")},
-                                           (lambda h: (_local_agent(h) or {}).get("session")) if local else None)
+        ts = terms.get(e["machine"])
+        local = e["machine"] == MACHINE
+        before = e.get("terminal")
+        if ts is not None:
+            handle, how = resolve_terminal(e, ts, taken - {before},
+                                           (lambda h: (agent_in(h) or {}).get("session")) if local else None)
             if handle and how:
-                e["heal"] = f"tab handle changed ({how}): {e.get('terminal')} -> {handle}; registry updated"
+                e["heal"] = f"tab handle changed ({how}): {before} -> {handle}" + ("; registry updated" if write else "")
                 taken.add(handle)
                 e["terminal"] = handle
-                changed.append(e)
+                changed[e["label"]] = before
             elif how:
                 e["heal"], e["ambiguous"] = how, "not guessing" in how
-            if handle and local and backfill(e, _local_agent(handle) or {}) and e not in changed:
-                changed.append(e)
         else:
             e["heal"], e["ambiguous"] = f"Orca did not list {e['machine']}'s terminals; not guessing", True
-        e["state"] = state_of(ts.get(e.get("terminal")))
-        e["title"] = (ts.get(e.get("terminal")) or {}).get("title", "")
-        if e["state"] == "shell" and e["machine"] == MACHINE and _local_agent(e["terminal"]):
+        if local and backfill(e, (agent_in(e["terminal"]) or {}) if ts and e.get("terminal") in ts else {}):
+            changed.setdefault(e["label"], before)
+        e["state"] = state_of((ts or {}).get(e.get("terminal")))
+        e["title"] = ((ts or {}).get(e.get("terminal")) or {}).get("title", "")
+        if e["state"] == "shell" and local and agent_in(e["terminal"]):
             e["state"] = "idle"  # Orca lost the agent identity; the process table shows it running
-    for e in changed:
-        save(e)
-    if changed:
+    saved = False
+    for e in entries if write else []:
+        path = REG / f"{e['label'].replace('/', '__')}.json"
+        try:
+            on_disk = json.loads(path.read_text()).get("terminal")
+        except (OSError, ValueError):
+            continue  # unregistered meanwhile: do not bring it back
+        if e["label"] in changed and on_disk == changed[e["label"]]:
+            save(e)
+            saved = True
+    if saved:
         sync("push")
     registered = {e.get("terminal") for e in entries}
     unregistered = [
         {"machine": m, "terminal": h, "title": t.get("title", ""), "state": state_of(t),
          "agent": t.get("agentIdentity") or "shell"}
-        for m, ts in terms.items() for h, t in ts.items() if h not in registered
+        for m, ts in terms.items() for h, t in (ts or {}).items() if h not in registered
     ]
     return entries, unregistered
 
@@ -439,12 +455,13 @@ def _session_file(session: str) -> tuple[str, str]:
 
 
 def backfill(entry: dict, seen: dict) -> bool:
-    """Fill or refresh the entry's agent, session id and cwd from what this machine can see."""
-    seen = {k: v for k, v in seen.items() if v}
-    if entry.get("session") and not (entry.get("agent") and entry.get("cwd")) and not seen.get("session"):
+    """Fill or refresh the entry's agent, session id and cwd from what this machine can see:
+    the running agent when its session id shows (all three change together), else the
+    transcript of the saved session id."""
+    seen = {k: v for k, v in seen.items() if v} if seen.get("session") else {}
+    if not seen and entry.get("session") and not (entry.get("agent") and entry.get("cwd")):
         agent, cwd = _session_file(entry["session"])
-        seen = {"agent": agent, "cwd": cwd, **seen} if agent else seen
-        seen = {k: v for k, v in seen.items() if v}
+        seen = {k: v for k, v in {"agent": agent, "cwd": cwd}.items() if v}
     new = {k: v for k, v in seen.items() if entry.get(k) != v}
     entry.update(new)
     return bool(new)
@@ -795,7 +812,7 @@ RESUME = {
     # Orca's own Codex flags, minus its per-pane ORCA_* settings, which the tab's shell already exports.
     "codex": "codex --no-daemon -c disable_paste_burst=true -c check_for_update_on_startup=false resume {id}",
 }
-SHELL_PROMPT = re.compile(r"[$%#>]$")  # a bare prompt ends the screen; typed text would follow it
+SHELL_PROMPT = re.compile(r"[$%#]$")  # a bare prompt ends the screen; typed text would follow it
 REVIVE_WAIT_SECONDS = 90
 
 
@@ -807,17 +824,42 @@ def resume_command(e: dict) -> str | None:
 
 
 def at_shell_prompt(target: dict) -> bool:
-    """True only for a bare shell prompt on the last screen line and an empty Orca compose box."""
+    """True only for a bare shell prompt on the last screen line, an empty Orca compose box and,
+    on this machine, a shell with nothing running in the foreground."""
     tail, draft = _read_input(target)
     lines = [line.rstrip() for line in tail or [] if line.strip()]
-    return bool(lines) and not draft and bool(SHELL_PROMPT.search(lines[-1]))
+    if not lines or draft or not SHELL_PROMPT.search(lines[-1]):
+        return False
+    return target["machine"] != MACHINE or _local_shell_idle(target["terminal"])
 
 
-def _came_up(target: dict) -> bool:
+def _local_shell_idle(handle: str) -> bool:
+    """True when the terminal's own root process (its shell) holds the tty's foreground, so no
+    command or REPL is running in it. Linux only; False when that cannot be read."""
+    want = f"ORCA_TERMINAL_HANDLE={handle}".encode()
+    procs = {}
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if want in (proc / "environ").read_bytes().split(b"\0"):
+                f = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+                procs[int(proc.name)] = (int(f[1]), int(f[2]), int(f[4]), int(f[5]))  # ppid pgrp tty tpgid
+        except (OSError, IndexError, ValueError):
+            continue
+    roots = [row for row in procs.values() if row[0] not in procs and row[2]]
+    return len(roots) == 1 and roots[0][1] == roots[0][3]
+
+
+def _came_up(target: dict, cmd: str) -> bool:
+    """True once the agent we launched shows: its process here, else (Orca may report no identity
+    for an agent it did not start) an agent prompt below the command we typed."""
     if _agent_running(target) is True:
         return True
-    tail, _ = _read_input(target)  # Orca may report no identity for an agent it did not start
-    return bool(tail) and _input_line(tail) is not None
+    if target["machine"] == MACHINE:
+        return False
+    tail, _ = _read_input(target)
+    found = _input_line(tail or [])
+    typed = [k for k, line in enumerate(tail or []) if cmd[-20:] in line]
+    return bool(found and typed and found[0] > typed[-1])
 
 
 def revive_one(e: dict, dry_run: bool) -> tuple[str, str]:
@@ -853,7 +895,7 @@ def revive_one(e: dict, dry_run: bool) -> tuple[str, str]:
             return "failed", "Orca did not create a tab"
     target = {"machine": e["machine"], "terminal": handle}
     deadline = time.time() + REVIVE_WAIT_SECONDS
-    while not _came_up(target):
+    while not _came_up(target, cmd):
         if time.time() > deadline:
             tail, _ = _read_input(target)
             last = next((line.strip() for line in reversed(tail or []) if line.strip()), "")
@@ -869,12 +911,16 @@ def cmd_revive(a: argparse.Namespace) -> None:
     if bool(a.labels) == a.all:
         sys.exit("cb: name the sessions to revive, or pass --all (not both)")
     sync("pull")
-    entries, _ = live_roster()
+    entries, _ = live_roster(write=not a.dry_run)
     unknown = sorted(set(a.labels) - {e["label"] for e in entries})
     if unknown:
         sys.exit(f"cb: not registered: {', '.join(unknown)}. Nothing revived.")
-    results = [(e["label"], *revive_one(e, a.dry_run)) for e in sorted(entries, key=lambda e: e["label"])
-               if a.all or e["label"] in a.labels]
+    results = []
+    for e in sorted(entries, key=lambda e: e["label"]):
+        if a.all or e["label"] in a.labels:
+            with _Lock(QUEUE_DIR / "revive" / (e["label"].replace("/", "__") + ".lock"), wait=False) as mine:
+                results.append((e["label"], *(revive_one(e, a.dry_run) if mine else
+                                              ("skipped", "another cb revive is working on it"))))
     if any(r == "revived" for _, r, _ in results):
         sync("push")
     for label, result, detail in results:
