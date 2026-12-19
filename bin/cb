@@ -594,9 +594,12 @@ def _draft_file(target: dict) -> Path:
 def _draft_seen(target: dict) -> dict | None:
     """The draft last seen in the target's boxes and since when, or None when they were empty."""
     try:
-        return json.loads(_draft_file(target).read_text(encoding="utf-8"))
+        seen = json.loads(_draft_file(target).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    if not isinstance(seen, dict):
+        return None
+    return {k: d for k, d in seen.items() if isinstance(d, dict) and "text" in d and "since" in d} or None
 
 
 def _note_drafts(target: dict, boxes: dict[str, str]) -> dict:
@@ -904,8 +907,9 @@ def cmd_queue(a: argparse.Namespace) -> None:
         return
     for path, rows in pending:
         label = rows[0].get("label") or path.stem
-        reason = input_state(rows[0]["target"]) or "box is empty; delivering"
-        stale = _stale_note(rows, rows[0]["target"])
+        target = _current_target(label, rows[-1]["target"])  # where the drainer delivers now
+        reason = input_state(target) or "box is empty; delivering"
+        stale = _stale_note(rows, target)
         print(f"{label}: {len(rows)} waiting ({reason}){'  ' + stale if stale else ''}")
         for r in rows:
             age = time.time() - r.get("at", time.time())
