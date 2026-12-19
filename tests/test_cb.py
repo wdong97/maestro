@@ -296,8 +296,8 @@ class StrayDraft(unittest.TestCase):
         self.screen = (["\u276f Press up to edit queued messages", "\u2500" * 8], "")
         self.assertIsNone(cb.input_state(self.target))
 
-    def test_short_unchanged_draft_is_stray_after_ten_minutes(self):
-        self.screen = (["\u276f a", "\u2500" * 8], "sfSFa")
+    def test_short_unchanged_compose_draft_is_stray_after_ten_minutes(self):
+        self.screen = (["\u276f ", "\u2500" * 8], "sfSFa")
         self.assertEqual(cb.input_state(self.target), "someone is typing")
         self.age_draft(cb.STALE_SECONDS + 1)
         self.assertIsNone(cb.input_state(self.target))
@@ -309,17 +309,23 @@ class StrayDraft(unittest.TestCase):
         self.screen = (["\u276f "], "sfSFa")
         self.assertEqual(cb.input_state(self.target), "someone is typing")
 
-    def test_fresh_draft_after_a_submit_does_not_inherit_the_old_age(self):
+    def test_prompt_line_draft_is_never_stray(self):
         self.screen = (["\u276f a"], "")
         cb.input_state(self.target)
         self.age_draft(cb.STALE_SECONDS + 1)
+        self.assertEqual(cb.input_state(self.target), "someone is typing")
+
+    def test_fresh_draft_after_the_box_empties_does_not_inherit_the_old_age(self):
+        self.screen = (["\u276f "], "a")
+        cb.input_state(self.target)
+        self.age_draft(cb.STALE_SECONDS + 1)
         self.screen = (["\u276f "], "")
-        self.assertFalse(cb._on_line(self.target, "abc"))  # our send submitted; the line is empty
-        self.screen = (["\u276f a"], "")
+        self.assertFalse(cb._on_line(self.target, "abc"))  # the box was seen empty
+        self.screen = (["\u276f "], "a")
         self.assertEqual(cb.input_state(self.target), "someone is typing")
 
     def test_message_typed_after_a_stray_is_ours(self):
-        self.screen = (["\u276f a[cb#abc from x to y] hi"], "sfSFa")
+        self.screen = (["\u276f [cb#abc from x to y] hi"], "sfSFa")
         self.assertTrue(cb._on_line(self.target, "abc"))
         self.age_draft(cb.STALE_SECONDS + 1)
         self.assertEqual(cb.input_state(self.target, own="abc"), cb.STUCK)

@@ -14,8 +14,8 @@
                                    or Orca's compose box), a menu open, or Codex mid-turn:
                                    queued, and sent in order once the box is empty again.
                                    Nothing is dropped and no Enter lands on a person's text.
-                                   A short draft with no spaces left unchanged 10+ minutes is
-                                   stray keystrokes and is sent over; a queue held 10+ minutes
+                                   A short compose-box draft with no spaces left unchanged 10+
+                                   minutes is stray keystrokes and is sent over; a queue held 10+ minutes
                                    behind a draft is flagged STALE by send, queue and who.
   cb queue [--drop <id>]           what is waiting for each session, and why
   cb revive [<label>... | --all] [--dry-run]
@@ -377,8 +377,8 @@ CLEAR_RECHECK_SECONDS = 1.0
 SUBMIT_CHECK_SECONDS = 2.0
 SUBMIT_TRIES = 3
 DRAIN_MAX_SECONDS = 24 * 3600
-# A draft unchanged this long holds the queue STALE; if it is also short with no spaces it is
-# stray keystrokes, not a person typing, and is delivered over.
+# A queue held this long behind a draft is STALE; a compose-box draft unchanged this long that is
+# also short with no spaces is stray keystrokes, not a person typing, and is delivered over.
 STALE_SECONDS = 600
 STRAY_MAX_CHARS = 8
 
@@ -552,7 +552,7 @@ def input_state(target: dict, own: str | None = None) -> str | None:
     """None when the target's input box is empty and its agent can take a message; otherwise
     the reason delivery waits. Anything in the box, on the terminal line or in Orca's compose
     box, waits for a person to send it, except our own message `own` (a cb#id), which is STUCK,
-    and a stray draft (short, no spaces, unchanged for STALE_SECONDS), which is delivered over."""
+    and a stray compose-box draft (short, no spaces, unchanged for STALE_SECONDS), which is delivered over."""
     running = _agent_running(target)
     if running is None or running == CLOSED:
         return running or "screen unreadable"
@@ -577,7 +577,7 @@ def input_state(target: dict, own: str | None = None) -> str | None:
     # `in`, not startswith: a message typed over a stray prompt-line draft reads "a[cb#...".
     ours = {name: bool(own and f"[cb#{own}" in box) for name, box in (("compose", draft), ("line", line))}
     seen = _note_drafts(target, {"compose": "" if ours["compose"] else draft, "line": "" if ours["line"] else line})
-    if not all(map(_stray, seen.values())):
+    if not all(_stray(name, d) for name, d in seen.items()):
         return "someone is typing"  # checked on both surfaces before anything counts as ours
     if any(ours.values()):
         return STUCK
@@ -601,8 +601,9 @@ def _draft_seen(target: dict) -> dict | None:
     return {k: d for k, d in seen.items() if isinstance(d, dict) and "text" in d and "since" in d} or None
 
 
-def _stray(d: dict) -> bool:
-    return time.time() - d["since"] >= STALE_SECONDS and len(d["text"]) <= STRAY_MAX_CHARS and " " not in d["text"]
+def _stray(name: str, d: dict) -> bool:
+    """Only Orca's compose box (where stray keys were seen); a prompt-line draft always waits."""
+    return name == "compose" and time.time() - d["since"] >= STALE_SECONDS and len(d["text"]) <= STRAY_MAX_CHARS and " " not in d["text"]
 
 
 def _note_drafts(target: dict, boxes: dict[str, str]) -> dict:
@@ -628,7 +629,7 @@ def _stale_note(rows: list[dict], target: dict) -> str | None:
     """Why a queue is STALE: its oldest message has waited STALE_SECONDS while `target` holds a draft."""
     seen = _draft_seen(target) if rows else None
     held = time.time() - rows[0].get("at", time.time()) if rows else 0
-    if not seen or all(map(_stray, seen.values())) or held < STALE_SECONDS:  # strays are delivered over
+    if not seen or all(_stray(name, d) for name, d in seen.items()) or held < STALE_SECONDS:  # strays are delivered over
         return None
     return f"STALE {int(held // 60)}m: held behind the draft {' | '.join(d['text'] for d in seen.values())!r}"
 
