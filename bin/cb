@@ -14,6 +14,9 @@
                                    or Orca's compose box), a menu open, or Codex mid-turn:
                                    queued, and sent in order once the box is empty again.
                                    Nothing is dropped and no Enter lands on a person's text.
+                                   A short compose-box draft with no spaces left unchanged 10+
+                                   minutes is stray keystrokes and is sent over; a queue held 10+ minutes
+                                   behind a draft is flagged STALE by send, queue and who.
   cb queue [--drop <id>]           what is waiting for each session, and why
   cb revive [<label>... | --all] [--dry-run]
                                    relaunch each session's agent with its saved resume command:
@@ -342,7 +345,8 @@ def cmd_who(a: argparse.Namespace) -> None:
         return
     for e in sorted(entries, key=lambda e: e["label"]):
         state = "shell (agent not running)" if e["state"] == "shell" else e["state"]
-        print(f"{e['label']:<24} {state:<5} {e.get('session',''):<15} {e['scope']}")
+        stale = _stale_note(_queue_rows(_queue_file(e["label"])), e)
+        print(f"{e['label']:<24} {state:<5} {e.get('session',''):<15} {e['scope']}{'  [' + stale + ']' if stale else ''}")
     for e in sorted(entries, key=lambda e: e["label"]):
         if e.get("heal"):
             print(f"cb: {e['label']}: {e['heal']}", file=sys.stderr)
@@ -355,7 +359,7 @@ def cmd_who(a: argparse.Namespace) -> None:
 PROMPT_GLYPHS = ("\u276f", "\u203a")  # Claude Code and Codex input lines
 CODEX_GLYPH = "\u203a"
 # Empty-box hints, matched against the whole line so a real draft like `Try "pytest" first` still counts.
-PLACEHOLDER = re.compile(r'Ask Codex to do anything|Try "[^"]*"')
+PLACEHOLDER = re.compile(r'Ask Codex to do anything|Try "[^"]*"|Press up to edit queued messages')
 MENU_OPTION = re.compile(r"\d+\. ")
 # Footers of Claude Code question menus and permission prompts (both answer on Enter).
 MENU_FOOTERS = ("Enter to select", "Esc to cancel", "to navigate")
@@ -373,6 +377,10 @@ CLEAR_RECHECK_SECONDS = 1.0
 SUBMIT_CHECK_SECONDS = 2.0
 SUBMIT_TRIES = 3
 DRAIN_MAX_SECONDS = 24 * 3600
+# A queue held this long behind a draft is STALE; a compose-box draft unchanged this long that is
+# also short with no spaces is stray keystrokes, not a person typing, and is delivered over.
+STALE_SECONDS = 600
+STRAY_MAX_CHARS = 8
 
 
 def _read_input(target: dict) -> tuple[list[str] | None, str]:
@@ -543,7 +551,8 @@ def _input_line(tail: list[str]) -> tuple[int, str] | None:
 def input_state(target: dict, own: str | None = None) -> str | None:
     """None when the target's input box is empty and its agent can take a message; otherwise
     the reason delivery waits. Anything in the box, on the terminal line or in Orca's compose
-    box, waits for a person to send it, except our own message `own` (a cb#id), which is STUCK."""
+    box, waits for a person to send it, except our own message `own` (a cb#id), which is STUCK,
+    and a stray compose-box draft (short, no spaces, unchanged for STALE_SECONDS), which is delivered over."""
     running = _agent_running(target)
     if running is None or running == CLOSED:
         return running or "screen unreadable"
@@ -565,14 +574,64 @@ def input_state(target: dict, own: str | None = None) -> str | None:
             if more.strip().startswith("\u2500"):
                 break
             line = (line + " " + more.strip()).strip()
-    boxes = [box for box in (draft, line) if box]
-    if any(not (own and box.startswith(f"[cb#{own}")) for box in boxes):
+    # `in`, not startswith: a message typed over a stray prompt-line draft reads "a[cb#...".
+    ours = {name: bool(own and f"[cb#{own}" in box) for name, box in (("compose", draft), ("line", line))}
+    seen = _note_drafts(target, {"compose": "" if ours["compose"] else draft, "line": "" if ours["line"] else line})
+    if not all(_stray(name, d) for name, d in seen.items()):
         return "someone is typing"  # checked on both surfaces before anything counts as ours
-    if boxes:
+    if any(ours.values()):
         return STUCK
     if tail[index].strip().startswith(CODEX_GLYPH) and any("esc to interrupt" in t for t in tail[max(0, index - 4):index]):
         return "codex is mid-turn"  # Claude takes a message mid-turn; Codex waits for its turn to end
     return None
+
+
+def _draft_file(target: dict) -> Path:
+    return QUEUE_DIR / "drafts" / (re.sub(r"[^A-Za-z0-9_.-]", "_", f"{target['machine']}-{target['terminal']}") + ".json")
+
+
+def _draft_seen(target: dict) -> dict | None:
+    """The draft last seen in the target's boxes and since when, or None when they were empty."""
+    try:
+        seen = json.loads(_draft_file(target).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(seen, dict):
+        return None
+    return {k: d for k, d in seen.items() if isinstance(d, dict) and "text" in d and "since" in d} or None
+
+
+def _stray(name: str, d: dict) -> bool:
+    """Only Orca's compose box (where stray keys were seen); a prompt-line draft always waits."""
+    return name == "compose" and time.time() - d["since"] >= STALE_SECONDS and len(d["text"]) <= STRAY_MAX_CHARS and " " not in d["text"]
+
+
+def _note_drafts(target: dict, boxes: dict[str, str]) -> dict:
+    """Record what each box ("compose", "line") holds now, "" when empty, and since when it has
+    held exactly that; returns {box: {text, since}} for the boxes holding a draft."""
+    seen = _draft_seen(target) or {}
+    for name, text in boxes.items():
+        if not text:
+            seen.pop(name, None)
+        elif seen.get(name, {}).get("text") != text:
+            seen[name] = {"text": text, "since": time.time()}
+    path = _draft_file(target)
+    with contextlib.suppress(OSError):  # a lost record only restarts the stray clock
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if seen:
+            path.write_text(json.dumps(seen), encoding="utf-8")
+        else:
+            path.unlink(missing_ok=True)
+    return seen
+
+
+def _stale_note(rows: list[dict], target: dict) -> str | None:
+    """Why a queue is STALE: its oldest message has waited STALE_SECONDS while `target` holds a draft."""
+    seen = _draft_seen(target) if rows else None
+    held = time.time() - rows[0].get("at", time.time()) if rows else 0
+    if not seen or all(_stray(name, d) for name, d in seen.items()) or held < STALE_SECONDS:  # strays are delivered over
+        return None
+    return f"STALE {int(held // 60)}m: held behind the draft {' | '.join(d['text'] for d in seen.values())!r}"
 
 
 def _on_line(target: dict, ident: str) -> bool | None:
@@ -584,10 +643,13 @@ def _on_line(target: dict, ident: str) -> bool | None:
     found = _input_line(tail)
     if found is None:
         return None  # mid-redraw or a long wrapped input: the box cannot be located
-    boxes = (draft, found[1])
-    if any(box.startswith(f"[cb#{ident}") for box in boxes):
+    line = "" if PLACEHOLDER.fullmatch(found[1]) else found[1]
+    # `in`, not startswith: typed over a stray prompt-line draft, our message follows it.
+    _note_drafts(target, {name: box for name, box in (("compose", draft), ("line", line)) if f"[cb#{ident}" not in box})
+    boxes = (draft, line)
+    if any(f"[cb#{ident}" in box for box in boxes):
         return True
-    if any(COLLAPSED.match(box) for box in boxes):
+    if any(COLLAPSED.search(box) for box in boxes):
         return None
     return False
 
@@ -831,6 +893,9 @@ def cmd_send(a: argparse.Namespace) -> None:
         _spawn_drainer(a.label)
         print(f"cb: queued for {a.label} ({waiting}); it goes out, in order, as soon as the box is empty. "
               f"`cb queue` shows what is waiting.")
+        stale = _stale_note(_queue_rows(_queue_file(a.label)), _current_target(a.label, target))
+        if stale:
+            print(f"cb: WARNING {a.label} queue is {stale}; clear that box or `cb queue --drop` old messages.")
 
 
 def cmd_queue(a: argparse.Namespace) -> None:
@@ -846,10 +911,13 @@ def cmd_queue(a: argparse.Namespace) -> None:
         return
     for path, rows in pending:
         label = rows[0].get("label") or path.stem
-        reason = input_state(rows[0]["target"]) or "box is empty; delivering"
-        print(f"{label}: {len(rows)} waiting ({reason})")
+        target = _current_target(label, rows[-1]["target"])  # where the drainer delivers now
+        reason = input_state(target) or "box is empty; delivering"
+        stale = _stale_note(rows, target)
+        print(f"{label}: {len(rows)} waiting ({reason}){'  ' + stale if stale else ''}")
         for r in rows:
-            print(f"  cb#{r['id']}  {int((time.time() - r.get('at', time.time())) // 60)}m ago  {r['text'][:90]}")
+            age = time.time() - r.get("at", time.time())
+            print(f"  cb#{r['id']}  {int(age // 60)}m ago{' STALE' if stale and age >= STALE_SECONDS else ''}  {r['text'][:90]}")
         with _Lock(path.with_suffix(".drain"), wait=False) as free:
             stalled = free
         if stalled:
