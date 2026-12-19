@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -268,6 +269,62 @@ class ReviveDryRun(unittest.TestCase):
     def test_unknown_label_revives_nothing(self):
         with self.assertRaises(SystemExit):
             cb.cmd_revive(argparse.Namespace(labels=["wsl01/nope"], all=False, dry_run=True))
+
+
+class StrayDraft(unittest.TestCase):
+    """A short draft left unchanged for STALE_SECONDS is delivered over; real typing still wins."""
+
+    def setUp(self):
+        self.target = {"machine": "wsl01", "terminal": "term_draft"}
+        cb._note_draft(self.target, "")
+        self.screen = (["\u276f ", "\u2500" * 8], "")
+        self.patches = [mock.patch.object(cb, "_agent_running", return_value=True),
+                        mock.patch.object(cb, "_read_input", side_effect=lambda t: self.screen)]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def age_draft(self, seconds):
+        path = cb._draft_file(self.target)
+        seen = json.loads(path.read_text())
+        path.write_text(json.dumps({**seen, "since": seen["since"] - seconds}))
+
+    def test_claude_queued_placeholder_is_not_a_draft(self):
+        self.screen = (["\u276f Press up to edit queued messages", "\u2500" * 8], "")
+        self.assertIsNone(cb.input_state(self.target))
+
+    def test_short_unchanged_draft_is_stray_after_ten_minutes(self):
+        self.screen = (["\u276f a", "\u2500" * 8], "sfSFa")
+        self.assertEqual(cb.input_state(self.target), "someone is typing")
+        self.age_draft(cb.STALE_SECONDS + 1)
+        self.assertIsNone(cb.input_state(self.target))
+
+    def test_changed_draft_restarts_the_clock(self):
+        self.screen = (["\u276f "], "sfSF")
+        cb.input_state(self.target)
+        self.age_draft(cb.STALE_SECONDS + 1)
+        self.screen = (["\u276f "], "sfSFa")
+        self.assertEqual(cb.input_state(self.target), "someone is typing")
+
+    def test_long_or_spaced_draft_is_never_stray(self):
+        for draft in ("abcdefghi", "fix it"):
+            self.screen = (["\u276f "], draft)
+            cb.input_state(self.target)
+            self.age_draft(cb.STALE_SECONDS + 1)
+            self.assertEqual(cb.input_state(self.target), "someone is typing", draft)
+
+    def test_queue_held_behind_a_draft_is_stale(self):
+        self.screen = (["\u276f "], "fix it")
+        cb.input_state(self.target)
+        rows = [{"id": "x", "text": "t", "target": self.target, "at": time.time() - cb.STALE_SECONDS - 60}]
+        self.assertEqual(cb._stale_note(rows), "STALE 11m: held behind the draft 'fix it'")
+        self.assertIsNone(cb._stale_note([{**rows[0], "at": time.time()}]))
+        self.screen = (["\u276f "], "")
+        cb.input_state(self.target)  # box emptied: no longer held
+        self.assertIsNone(cb._stale_note(rows))
 
 
 if __name__ == "__main__":
