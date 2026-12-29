@@ -40,6 +40,10 @@ for direct answers to direct questions or clarifying questions back to the user.
 
 - **Verify before "fixed."** Reproduce first, then check the fix in the running app —
   not just unit tests. If you could not check it there, say so instead of "fixed."
+- **Check the sources before you decide.** Before you settle, recommend or ask about a
+  method, rule, default or threshold, check it against every source you have (APIs, data,
+  primary documents, the web), find out what professionals do, and test it on real data.
+  Your own cutoffs count too. Full rules: the `evidence-first` skill.
 - **Report cost and time.** Any run, eval, or batch report states cost, wall time, and
   comparison with the prior run — unasked.
 - **No overfitting.** Fixes must generalize; machine-local config goes in gitignored

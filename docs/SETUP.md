@@ -59,8 +59,8 @@ cd ~/maestro
 
 - **Skills** → symlinked into `~/.claude/skills/`, `~/.codex/skills/`, and `~/.agents/skills/`
   (which Gemini / Antigravity discovers automatically): `agent-sync`, `board`, `closeout`,
-  `copywriting`, `delegate`, `eli5`, `ensemble-review`, `metastatus`, `orchestrate`,
-  `plain-docs`, `recap`, `skill-audit`.
+  `copywriting`, `delegate`, `eli5`, `ensemble-review`, `evidence-first`, `metastatus`,
+  `orchestrate`, `plain-docs`, `recap`, `skill-audit`.
 - **Slash commands** → `~/.claude/commands/` — one per file in `commands/`.
 - **CLIs** → `~/.local/bin/`: `ensemble`, `cb`, `board`, `ensemble-tui`, `ensemble-web`.
 - **Context sync hook** → `~/.claude/hooks/sync-agent-context.sh` (keeps per-repo

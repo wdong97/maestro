@@ -86,7 +86,7 @@ pre-push hook come from `./install.sh`.
 
 [docs/TOUR.md](docs/TOUR.md) walks every command and skill: delegate, review, jobs and
 dashboards, reap, the board, plain-docs, eli5, recap, closeout, copywriting, agent-sync,
-metastatus, orchestrate, skill-audit. [docs/SETUP.md](docs/SETUP.md) covers each install
+evidence-first, metastatus, orchestrate, skill-audit. [docs/SETUP.md](docs/SETUP.md) covers each install
 step and what to do when one fails. [docs/ABLATION-2026-12.md](docs/ABLATION-2026-12.md)
 records the 2026 skills, MCP, and guidelines ablation across Claude, Codex, and Gemini.
 
@@ -103,7 +103,7 @@ ensemble doctor         # CLIs, skills, commands, helper bins, hook, platform, n
 | Path | What |
 |---|---|
 | `bin/` | `cb` (registry + messaging), `ensemble` (cross-model review/delegate/dash), `board` (project board CLI), `ensemble-tui`, `ensemble-web` |
-| `skills/` | 12 lean agent skills shared across Claude, Codex, and Gemini (`~/.agents/skills`) |
+| `skills/` | 13 lean agent skills shared across Claude, Codex, and Gemini (`~/.agents/skills`) |
 | `commands/` | Claude slash commands, one `.md` each |
 | `board/` | what `board init` scaffolds: `status.py`, dashboard, `ROLES.md`; plus the `cb board` page |
 | `hooks/` | `pre-push` peer-review gate and `sync-agent-context.sh` (`CLAUDE.md` ↔ `AGENTS.md` ↔ `GEMINI.md`) |
