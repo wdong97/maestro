@@ -1,6 +1,6 @@
 ---
 name: delegate
-description: Cost-aware, model-agnostic delegation. You (the orchestrator — whatever model your current session runs) keep planning, taste, and the hardest logic; you hand mechanical or bulk work to an implementer model you choose with `--to`. Use when deciding who does a task, or before backend/heavy/boilerplate work that should be specced and dispatched to save the orchestrator's tokens.
+description: Cost-aware delegation across Claude, Codex, and Gemini via `ensemble delegate --to <model>`. Keep planning and hard logic in the current session; dispatch well-specced bulk/mechanical work to a peer model.
 ---
 
 # delegate — orchestrator model + implementer model, your choice

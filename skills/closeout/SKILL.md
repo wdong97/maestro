@@ -1,6 +1,6 @@
 ---
 name: closeout
-description: End a session cleanly — name the goal the session set out to reach, audit every item in scope against real evidence, report in plain English how far the goal actually got, what's left, and what's deliberately not happening, then finish only the leftovers the user approves and stop. Use when the user says wrap up, close this out, are we done, ship it, what's left, or stop, and use it on yourself when you notice you're improving work nobody asked you to improve.
+description: End a session cleanly — audit every in-scope item against disk/git evidence, state plainly how far the goal got and what's left, finish only approved leftovers, and stop. Use on "wrap up", "close out", "what's left", "are we done", or to stop scope creep.
 ---
 
 # closeout — audit, report, get approval, stop

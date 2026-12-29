@@ -32,8 +32,8 @@ def add(n, src):
 
 
 for d, src in [(H + '/.claude/skills', 'claude'), (H + '/.codex/skills', 'codex'), (H + '/.agents/skills', 'agents'),
-               (H + '/.claude/commands', 'claude-cmd'), (MAESTRO + '/skills', 'maestro'),
-               (MAESTRO + '/commands', 'maestro-cmd')]:
+               (H + '/.gemini/config/skills', 'gemini'), (H + '/.claude/commands', 'claude-cmd'),
+               (MAESTRO + '/skills', 'maestro'), (MAESTRO + '/commands', 'maestro-cmd')]:
     for n in listdir(d):
         add(n, src)
 for n in listdir(H + '/.codex/skills/.system'):
@@ -159,29 +159,60 @@ for f in glob.glob(H + '/.codex/sessions/**/*.jsonl', recursive=True):
                     else:
                         cx_read[s] += 1; cx_dates[s].append(ts); cx_sess[s].add(f); cx_exec[s] += is_exec
 
+# ---------- Gemini / Antigravity ----------
+gm_read = collections.Counter(); gm_dates = collections.defaultdict(list)
+gm_range = [None, None]; gm_files = 0
+for f in glob.glob(H + '/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl'):
+    gm_files += 1
+    try:
+        mt = os.path.getmtime(f)
+        import datetime as _dt
+        dstr = _dt.datetime.fromtimestamp(mt).strftime('%Y-%m-%d')
+        if not gm_range[0] or dstr < gm_range[0]: gm_range[0] = dstr
+        if not gm_range[1] or dstr > gm_range[1]: gm_range[1] = dstr
+        txt = open(f, errors='replace').read()
+    except OSError:
+        continue
+    for s in set(skill_path.findall(txt)):
+        s = norm(s)
+        gm_read[s] += 1; gm_dates[s].append(dstr)
+
+# ---------- Claude all-time counters (~/.claude.json) ----------
+cl_alltime = {}
+try:
+    _cj = json.load(open(H + '/.claude.json'))
+    for k, v in (_cj.get('skillUsage') or {}).items():
+        if isinstance(v, dict):
+            cl_alltime[norm(k)] = cl_alltime.get(norm(k), 0) + int(v.get('usageCount') or 0)
+except (OSError, ValueError, TypeError):
+    pass
+
 # ---------- report ----------
-allnames = set(uni) | set(cl_model) | set(cl_slash) | set(cx_user) | set(cx_read)
+allnames = set(uni) | set(cl_model) | set(cl_slash) | set(cx_user) | set(cx_read) | set(gm_read)
 rows = []
 for n in allnames:
     inu = n in uni
-    tot = cl_model[n] + cl_slash[n] + cx_user[n] + cx_read[n]
+    tot = cl_model[n] + cl_slash[n] + cx_user[n] + cx_read[n] + gm_read[n]
     if not inu and tot == 0:
         continue
-    ds = [x for x in cl_dates[n] + cx_dates[n] if x]
+    ds = [x for x in cl_dates[n] + cx_dates[n] + gm_dates[n] if x]
     rows.append(dict(skill=n, in_universe='yes' if inu else 'no (builtin/other)',
                      sources=','.join(sorted(uni.get(n, []))),
                      claude_model=cl_model[n], claude_slash=cl_slash[n],
+                     claude_alltime=cl_alltime.get(n, 0),
                      codex_user_mention=cx_user[n], codex_agent_read=cx_read[n],
                      codex_maintenance_touches=cx_dev[n], codex_sessions=len(cx_sess[n]),
-                     codex_uses_in_exec_runs=cx_exec[n], total=tot,
+                     codex_uses_in_exec_runs=cx_exec[n], gemini_reads=gm_read[n], total=tot,
                      first_used=min(ds)[:10] if ds else '', last_used=max(ds)[:10] if ds else ''))
-rows.sort(key=lambda r: (-r['total'], r['skill']))
-fields = ['skill', 'in_universe', 'sources', 'claude_model', 'claude_slash', 'codex_user_mention', 'codex_agent_read',
-          'codex_maintenance_touches', 'codex_sessions', 'codex_uses_in_exec_runs', 'total', 'first_used', 'last_used']
+rows.sort(key=lambda r: (-r['total'], -r['claude_alltime'], r['skill']))
+fields = ['skill', 'in_universe', 'sources', 'claude_model', 'claude_slash', 'claude_alltime',
+          'codex_user_mention', 'codex_agent_read', 'codex_maintenance_touches', 'codex_sessions',
+          'codex_uses_in_exec_runs', 'gemini_reads', 'total', 'first_used', 'last_used']
 with open(OUT + '/skill_usage.csv', 'w', newline='') as fh:
     w = csv.DictWriter(fh, fieldnames=fields); w.writeheader(); w.writerows(rows)
 with open(OUT + '/usage_meta.json', 'w') as fh:
-    json.dump(dict(cl_range=cl_range, cx_range=cx_range, n_claude_files=len(files), n_codex_files=cx_files,
+    json.dump(dict(cl_range=cl_range, cx_range=cx_range, gm_range=gm_range,
+                   n_claude_files=len(files), n_codex_files=cx_files, n_gemini_files=gm_files,
                    exec_files=exec_files, agent_types=agent_types.most_common(), workflow=workflow.most_common(),
                    cl_slash_top=cl_slash.most_common(60)), fh, indent=1)
 print(f'usage: {len(rows)} rows -> {OUT}/skill_usage.csv')

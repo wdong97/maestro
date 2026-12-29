@@ -93,20 +93,8 @@ board claim S1.api --owner you   # claim → progress → review → done, with 
 ```
 
 **Shared coding guidelines.** `guidelines/coding-guidelines.md` is `@import`ed into
-every Claude and Codex session (think-before-coding, simplicity, surgical changes).
-
-**Stay out of each other's way — `/standup`.** Trade status with every live agent
-session in the repo: each ping declares your own slice *and* asks for theirs, so the
-overlaps surface before two agents edit the same file. `peers.sh` shows the collision
-surface for free (no session is interrupted); the pings fill in intent; and when your
-slice lands you tell the peers you blocked that their file is free again.
-
-```bash
-~/.claude/skills/standup/scripts/peers.sh --repo   # who's live in this repo, HARD vs SOFT overlap
-/standup                                          # declare + ask every session in this repo, report the split
-/standup all                                      # widen to every agent on the machine
-/standup done "auth refactor landed on main"      # tell the peers you constrained that they're unblocked
-```
+every Claude, Codex, and Gemini session (non-trivial planning gate, surgical changes,
+next-steps footer, standing rules, PR template compliance, venv/SSH defaults).
 
 **Write for the reader — `/plain-docs`.** A shared writing skill for anything a person
 reads: READMEs, setup guides, release notes, proposals, runbooks. It's team-neutral —
@@ -146,58 +134,13 @@ then stops.
 /closeout                            # audit, report, ask once, close
 ```
 
-**Land every update — `/next-steps`.** Ends an update the way you'd want it: what it
-means in plain words, then at most three next steps, each with an owner and a size — or
-an explicit "nothing needed from you." No more asking "ok, what's next?"
-
-```bash
-/next-steps                          # summarize + state the next steps for what just happened
-```
-
-**Plan before touching anything — `/start-task`.** Always on: every new task starts with
-intake — frame the ask, explore, ask every real fork in one batch, then a one-minute
-plan — and the agent waits for your "go" before writing anything. Extras it spots along
-the way are parked for after. Calling a skill directly (`/tdd`, `/delegate`) gets the
-same intake.
-
-```bash
-/start-task "add dark mode to the dashboard"   # run intake explicitly on a task
-```
-
-**Which skills earn their keep — `/skill-audit`.** Counts which skills Claude and Codex
-actually use from your chat logs, maps duplicates and broken links, prices what every
-skill's description costs each session, and mines your own messages for requests you
-keep repeating. It only reports: pruning happens after you approve, into a dated
-archive you can restore from.
+**Which skills earn their keep — `/skill-audit`.** Counts which skills Claude, Codex,
+and Gemini actually use from your chat logs, maps duplicates and broken links, prices
+what every skill's description costs each session, and mines your own messages for
+requests you keep repeating. It only reports: pruning happens after you approve, into a
+dated archive you can restore from.
 
 ```bash
 python3 ~/maestro/skills/skill-audit/scripts/audit.py   # or just ask for a skill audit
 ```
-
-**Stop copy-pasting between agents — `/relay`.** One agent plans, one long-lived dev
-agent (Claude or Codex) builds. The planner drafts each prompt, you say "go", it sends
-it to the same dev session, then checks the dev agent's report against git and drafts
-the next. Watch any hop live in tmux.
-
-```bash
-ensemble relay new phase13 --to codex --dir ~/devel/currentbase-v2   # once
-/relay phase13                                                        # each hop
-```
-
-**Work until a goal is met — `/goal-loop`.** Give it a goal ("get p95 of /search under
-200ms", "ship CSV export"). It interviews you until the goal is checkable, writes a
-contract (`.goal/GOAL.md`) and an eval harness for you to approve, then locks the evals
-and hillclimbs on its own branch: one change per iteration, keep it if the score goes
-up, git-revert it if not, log either way. It stops when the goal is met, when progress
-stalls, or when the iteration or time budget runs out. Then it reports baseline → final,
-a held-out score it never saw, and what it tried. In Codex: `$goal-loop`.
-
-```bash
-/goal-loop "cut the bundle under 300KB without dropping features"
-python3 ~/maestro/skills/goal-loop/scripts/goalctl.py install-hook   # once, opt-in: keeps Claude looping
-```
-
-The hook edits `~/.claude/settings.json` (a global Stop hook), so it's opt-in rather
-than part of `install.sh`. It does nothing unless the project's `.goal/` says a loop is
-running. To pause one, run `touch .goal/PAUSE`.
 

@@ -6,7 +6,12 @@ import os
 H = os.path.expanduser('~')
 # scripts/ -> skill-audit/ -> skills/ -> maestro repo root (resolves through install symlinks)
 MAESTRO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
-AGENT_ROOTS = {'claude': H + '/.claude/skills', 'codex': H + '/.codex/skills', 'agents': H + '/.agents/skills'}
+AGENT_ROOTS = {
+    'claude': H + '/.claude/skills',
+    'codex': H + '/.codex/skills',
+    'agents': H + '/.agents/skills',
+    'gemini': H + '/.gemini/config/skills',
+}
 
 
 def default_out():

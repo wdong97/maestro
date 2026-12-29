@@ -1,7 +1,7 @@
 # Setting up maestro
 
-Set up maestro on a new machine — Claude Code and Codex sharing skills, reviewing
-each other's pushes, and reporting to one dashboard. About 10 minutes.
+Set up maestro on a new machine — Claude Code, Codex, and Gemini (Antigravity) sharing
+skills, guidelines, peer review, and one dashboard. About 10 minutes.
 
 **Platform.**
 
@@ -57,14 +57,16 @@ cd ~/maestro
 `install.sh` is idempotent and backs up anything it would overwrite to
 `<file>.maestro-bak`. It wires up:
 
-- **Skills** → symlinked into `~/.claude/skills/` and `~/.codex/skills/` (both agents
-  see `ensemble`, `duel`, `spawn`, `delegate`, `board`, `ensemble-review`,
-  `ensemble-doctor`, `plain-docs`, `eli5`, `closeout`, `next-steps`, `start-task`,
-  `agent-sync`, `copywriting`, `skill-audit`, `relay`, `goal-loop`).
+- **Skills** → symlinked into `~/.claude/skills/`, `~/.codex/skills/`, and `~/.agents/skills/`
+  (which Gemini / Antigravity discovers automatically): `agent-sync`, `board`, `closeout`,
+  `copywriting`, `delegate`, `eli5`, `ensemble-review`, `metastatus`, `orchestrate`,
+  `plain-docs`, `recap`, `skill-audit`.
 - **Slash commands** → `~/.claude/commands/` — one per file in `commands/`.
-- **CLIs** → `~/.local/bin/`: `ensemble`, `board`, `ensemble-tui` (the `dash` TUI),
-  and `ensemble-web` (the browser dashboard).
-- **Coding guidelines** → `@import`ed into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`.
+- **CLIs** → `~/.local/bin/`: `ensemble`, `cb`, `board`, `ensemble-tui`, `ensemble-web`.
+- **Context sync hook** → `~/.claude/hooks/sync-agent-context.sh` (keeps per-repo
+  `CLAUDE.md`, `AGENTS.md`, and `GEMINI.md` symlinked).
+- **Coding guidelines** → `@import`ed into `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`,
+  and `~/.gemini/config/AGENTS.md`.
 - **Pre-push review hook** → global `core.hooksPath` so every repo gets it.
 
 ⚠️ That last step is the only one that changes something outside your home-dir dotfiles.

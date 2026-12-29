@@ -1,6 +1,6 @@
 ---
 name: orchestrate
-description: Act as the orchestrator for a multi-session build. Keep every live agent thread moving toward its goal, then give the owner a plain-English recap, one table of threads, and every decision restated in full with choices and a recommendation. Use when the owner asks for a recap, an update, "where are we", "what needs me", or "what are the threads doing", and at the end of any orchestration turn where something changed. Builds on metastatus for the session read.
+description: Orchestrate a multi-session build across Claude, Codex, and Gemini — unblock/relay live threads, then brief the owner with a plain recap, thread table, and standalone decisions. Builds on `metastatus`.
 ---
 
 # orchestrate — keep threads moving, then brief the owner so supervising is easy
@@ -13,13 +13,13 @@ jobs, in this order:
 2. **Brief the owner.** Plain context first, then where each thread stands, then the
    decisions that only the owner can make, each one standing on its own.
 
-Read `metastatus` (`~/.claude/skills/metastatus/SKILL.md`). This skill reuses its
+Read `metastatus` (`~/.agents/skills/metastatus/SKILL.md`). This skill reuses its
 collection step and its classification rules.
 
 ## 1. Collect
 
 ```bash
-python3 ~/.claude/skills/metastatus/collect.py --out <scratch>/threads.json
+python3 ~/.agents/skills/metastatus/collect.py --out <scratch>/threads.json
 cb queue
 ```
 
@@ -102,4 +102,4 @@ no notification.
 
 ## Setup on a new machine
 
-`cd ~/maestro && git pull && ./install.sh` links this skill into Claude and Codex.
+`cd ~/maestro && git pull && ./install.sh` links this skill into Claude, Codex, and Gemini (`~/.agents/skills`).

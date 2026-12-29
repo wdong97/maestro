@@ -1,6 +1,6 @@
 ---
 name: copywriting
-description: Write, rewrite, critique, scan, humanize, and edit persuasive, marketing, sales, outreach, lifecycle, social, website, product-facing, or voice-sensitive copy. Use for conversion, positioning, proof, offers, CTAs, headlines, customer-facing clarity, or removing AI-writing tells. Not for code, code comments, commit messages, API/reference docs, agent prompts, or ordinary internal notes unless the user explicitly asks for persuasion, voice, or customer-facing polish.
+description: Write, rewrite, or humanize persuasive, product-facing, or voice-sensitive copy (landing pages, UI, outreach, offers, CTAs, headlines). Not for code, commit messages, or API docs unless voice polish is requested.
 ---
 
 # Copywriting

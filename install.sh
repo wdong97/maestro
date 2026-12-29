@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# maestro install — wire this repo into the local Claude Code + Codex setup.
+# maestro install — wire this repo into the local Claude Code, Codex, and Gemini
+# (Antigravity) setup.
 # The repo is the single source of truth; home-dir locations become symlinks into
 # it, so editing a file here is live and `git pull` updates the whole system.
 # Idempotent. Existing non-maestro files are backed up to <path>.maestro-bak.
@@ -11,7 +12,9 @@ CLAUDE="$HOME/.claude"
 # NOT ~/.codex, and linking only into ~/.codex leaves Codex seeing none of these skills.
 CODEX="${CODEX_HOME:-$HOME/.codex}"
 CODEX_PLAIN="$HOME/.codex"
-# The cross-agent root: any agent that follows the ~/.agents convention reads from here.
+# Gemini / Antigravity global customization root.
+GEMINI="$HOME/.gemini/config"
+# The cross-agent root: Gemini/Antigravity and other agents following ~/.agents read here.
 AGENTS="$HOME/.agents"
 BIN="$HOME/.local/bin"
 GITHOOKS="$HOME/.config/git/hooks"
@@ -21,7 +24,7 @@ WITH_HOOK=1
 for a in "$@"; do case "$a" in
   --no-hook) WITH_HOOK=0;;
   -h|--help) cat <<'HELP'
-maestro install — wire this repo into ~/.claude, ~/.codex, ~/.local/bin, git hooks.
+maestro install — wire this repo into ~/.claude, ~/.codex, ~/.gemini/config, ~/.agents, ~/.local/bin, git hooks.
 
   ./install.sh              full install, including the global pre-push review hook
   ./install.sh --no-hook    everything EXCEPT the global git core.hooksPath change
@@ -81,7 +84,7 @@ prune_root() {
   done
 }
 
-echo "[skills] -> claude, codex, and the shared ~/.agents root"
+echo "[skills] -> claude, codex, and the shared ~/.agents root (gemini/antigravity)"
 for d in "$REPO"/skills/*/; do
   name="$(basename "$d")"
   link "$d" "$CLAUDE/skills/$name"
@@ -108,26 +111,39 @@ mkdir -p "$STATE"
 note "state $STATE/skill-roots (roots to clean on uninstall)"
 
 echo "[commands] -> ~/.claude/commands (Claude slash commands)"
-for f in "$REPO"/commands/*.md; do link "$f" "$CLAUDE/commands/$(basename "$f")"; done
+for f in "$REPO"/commands/*.md; do
+  [ -f "$f" ] || continue
+  link "$f" "$CLAUDE/commands/$(basename "$f")"
+done
 prune_root "$CLAUDE/commands"
 
-echo "[cli] -> ~/.local/bin/ensemble"
-chmod +x "$REPO/skills/ensemble/scripts/ensemble.sh"
-link "$REPO/skills/ensemble/scripts/ensemble.sh" "$BIN/ensemble"
-case ":$PATH:" in *":$BIN:"*) ;; *) note "WARN  $BIN is not on PATH — add it to your shell rc";; esac
-
 if [ -d "$REPO/bin" ]; then
-  echo "[bin] -> ~/.local/bin (tui, future tools)"
+  echo "[bin] -> ~/.local/bin (ensemble, cb, board, tui, web)"
   for f in "$REPO"/bin/*; do [ -f "$f" ] || continue; chmod +x "$f"; link "$f" "$BIN/$(basename "$f")"; done
 fi
+case ":$PATH:" in *":$BIN:"*) ;; *) note "WARN  $BIN is not on PATH — add it to your shell rc";; esac
 
-echo "[guidelines] -> both homes + @import"
+if [ -f "$REPO/hooks/sync-agent-context.sh" ]; then
+  echo "[context-sync] -> ~/.claude/hooks/sync-agent-context.sh (CLAUDE.md <-> AGENTS.md <-> GEMINI.md)"
+  chmod +x "$REPO/hooks/sync-agent-context.sh"
+  link "$REPO/hooks/sync-agent-context.sh" "$CLAUDE/hooks/sync-agent-context.sh"
+fi
+
+echo "[guidelines] -> claude, codex, and gemini + @import"
 link "$REPO/guidelines/coding-guidelines.md" "$CLAUDE/coding-guidelines.md"
 link "$REPO/guidelines/coding-guidelines.md" "$CODEX_PLAIN/coding-guidelines.md"
+link "$REPO/guidelines/coding-guidelines.md" "$GEMINI/coding-guidelines.md"
 ensure_import "$CLAUDE/CLAUDE.md" "@coding-guidelines.md"
 ensure_import "$CODEX/AGENTS.md"  "@$CODEX_PLAIN/coding-guidelines.md"
 # a later session without CODEX_HOME set reads ~/.codex/AGENTS.md — it needs it too
 [ "$CODEX" = "$CODEX_PLAIN" ] || ensure_import "$CODEX_PLAIN/AGENTS.md" "@$CODEX_PLAIN/coding-guidelines.md"
+# Gemini / Antigravity expands @[label](path) includes in ~/.gemini/config/AGENTS.md
+ensure_import "$GEMINI/AGENTS.md" "@[coding-guidelines](./coding-guidelines.md)"
+# Keep ~/.gemini/config/mcp_config.json valid JSON if empty (0 bytes)
+if [ -f "$GEMINI/mcp_config.json" ] && [ ! -s "$GEMINI/mcp_config.json" ]; then
+  printf '{\n  "mcpServers": {}\n}\n' >"$GEMINI/mcp_config.json"
+  note "init  $GEMINI/mcp_config.json (was empty)"
+fi
 
 if [ "$WITH_HOOK" = 1 ]; then
   echo "[hook] global pre-push peer review"

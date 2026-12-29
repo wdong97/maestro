@@ -530,7 +530,7 @@ cmd_install_hook() {
   # and failing after that would leave git aimed at a directory with no hook in it,
   # silently disabling every hook the user already had.
   local repo canonical
-  repo="$(cd "$(dirname "$(_realpath "${BASH_SOURCE[0]}")")/../../.." 2>/dev/null && pwd)"
+  repo="$(cd "$(dirname "$(_realpath "${BASH_SOURCE[0]}")")/.." 2>/dev/null && pwd)"
   canonical="$repo/hooks/pre-push"
   [ -f "$canonical" ] || die "can't find the maestro hook at $canonical — re-run install.sh from the repo"
   local hookfile
@@ -574,6 +574,7 @@ cmd_doctor() {
   else warn "ensemble not on PATH (use full script path, or symlink into ~/.local/bin)"; fi
   if have claude; then ok "claude: $(claude --version 2>/dev/null | head -1)"; else bad "claude not found on PATH"; fi
   if have codex;  then ok "codex:  $(codex --version 2>/dev/null | head -1)";  else bad "codex not found on PATH"; fi
+  if have agy;    then ok "agy:    $(agy --version 2>/dev/null | head -1)";     else warn "agy (Gemini/Antigravity CLI) not found on PATH (optional)"; fi
   if have tmux;   then ok "tmux:   $(tmux -V)"; else bad "tmux not found"; fi
 
   echo "[tmux server]"
@@ -587,16 +588,14 @@ cmd_doctor() {
   # every skill install.sh links, not just the ones with slash commands — read both
   # lists off the repo so a newly added skill/command is checked without editing this
   local REPO SKILLS CMDS
-  REPO="$(cd "$(dirname "$(_realpath "${BASH_SOURCE[0]}")")/../../.." 2>/dev/null && pwd)"
+  REPO="$(cd "$(dirname "$(_realpath "${BASH_SOURCE[0]}")")/.." 2>/dev/null && pwd)"
   SKILLS="$(cd "$REPO/skills" 2>/dev/null && ls -d -- */ 2>/dev/null | tr -d /)"
   CMDS="$(cd "$REPO/commands" 2>/dev/null && ls -1 -- *.md 2>/dev/null | sed 's/\.md$//')"
   # fall back to the known set when this copy isn't running from the repo
-  [ -n "$SKILLS" ] || SKILLS="ensemble duel spawn delegate board ensemble-review ensemble-doctor"
-  [ -n "$CMDS" ]   || CMDS="duel spawn ensemble-review ensemble-doctor"
-  [ -f "$HOME/.claude/skills/ensemble/SKILL.md" ] || bad "missing ~/.claude/skills/ensemble/SKILL.md (the canonical skill)"
+  [ -n "$SKILLS" ] || SKILLS="agent-sync board closeout copywriting delegate eli5 ensemble-review metastatus orchestrate plain-docs recap skill-audit"
+  [ -n "$CMDS" ]   || CMDS="closeout eli5 ensemble-review plain-docs recap"
   # Check the roots the agents ACTUALLY read: codex follows CODEX_HOME when it is set,
-  # and ~/.agents is the shared cross-agent root. Checking only ~/.codex reported
-  # "codex sees all skills" on a machine where codex could see none of them.
+  # and ~/.agents is the shared cross-agent root (used by Gemini/Antigravity and others).
   local ch="${CODEX_HOME:-$HOME/.codex}"
   local s n=0 miss_c="" miss_x="" miss_a=""
   for s in $SKILLS; do
@@ -608,8 +607,13 @@ cmd_doctor() {
   [ -z "$miss_c" ] && ok "claude sees all $n skills" || warn "claude missing skills:$miss_c (re-run install.sh)"
   [ -z "$miss_x" ] && ok "codex sees all $n skills ($ch)" \
                    || warn "codex missing skills:$miss_x in $ch (re-run install.sh)"
-  [ -z "$miss_a" ] && ok "shared ~/.agents root has all $n skills" \
+  [ -z "$miss_a" ] && ok "shared ~/.agents root has all $n skills (Gemini/Antigravity)" \
                    || warn "~/.agents missing skills:$miss_a (re-run install.sh)"
+  if [ -f "$HOME/.gemini/config/AGENTS.md" ]; then
+    ok "gemini global guidelines wired ($HOME/.gemini/config/AGENTS.md)"
+  else
+    warn "missing $HOME/.gemini/config/AGENTS.md (re-run install.sh)"
+  fi
   local c miss_cmd="" have_cmd=""
   for c in $CMDS; do
     if [ -f "$HOME/.claude/commands/$c.md" ]; then have_cmd="$have_cmd /$c"; else miss_cmd="$miss_cmd /$c"; fi
@@ -1109,7 +1113,7 @@ cmd_watch() {
 cmd_dash() {
   local self repo tui
   self="$(_realpath "${BASH_SOURCE[0]}")"
-  repo="$(cd "$(dirname "$self")/../../.." && pwd)"
+  repo="$(cd "$(dirname "$self")/.." && pwd)"
   tui="$repo/bin/ensemble-tui"
   if ! { [ -t 0 ] && [ -t 1 ]; }; then
     echo "[ensemble] 'dash' is an interactive TUI and needs a real terminal — it can't run"
@@ -1129,7 +1133,7 @@ cmd_dash() {
 cmd_web() {
   local self repo web
   self="$(_realpath "${BASH_SOURCE[0]}")"
-  repo="$(cd "$(dirname "$self")/../../.." && pwd)"
+  repo="$(cd "$(dirname "$self")/.." && pwd)"
   web="$repo/bin/ensemble-web"
   have python3 || die "ensemble web needs python3"
   [ -f "$web" ] || die "missing $web (run install.sh?)"

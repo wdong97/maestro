@@ -1,6 +1,6 @@
 ---
 name: recap
-description: Say where a session stands — the session-level goal stated in your own words and cited to the user's, then what's done, in progress, blocked on a person, blocked on something technical, and what happens next, each step owned. Refreshes anything that may have gone stale first (PR, CI, jobs, linked threads) and starts no new work. Use when the user asks for a recap, a status, a progress check, where are we, how far along are we, what have we done so far, an update after time away, or a briefing before a meeting or handoff.
+description: Refresh stale external state (PR, CI, jobs, branches) and report where this session stands — goal, done with proof, in progress, blockers (person vs technical), and owned next steps. Starts no new work.
 ---
 
 # recap — where the session stands, and what it's waiting on
