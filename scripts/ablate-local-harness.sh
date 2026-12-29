@@ -7,7 +7,7 @@
 # or pass --allow-running to bypass the live-client safety guard).
 # In --apply mode, creates an owner-only timestamped archive under
 # ~/skill-archive/<YYYY-MM-DD-HHMMSS>/ with config backups, MANIFEST, and an
-# executable restore.sh so one command undoes every completed mutation.
+# executable restore.sh that checks hashes before overwriting modified configs.
 set -euo pipefail
 
 APPLY=0
@@ -35,6 +35,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 exec python3 - "$APPLY" "$ALLOW_RUNNING" "$REPO" <<'PY'
 import datetime
+import hashlib
 import json
 import os
 import pathlib
@@ -98,7 +99,20 @@ manifest_lines = []
 restore_cmds = [
     "#!/usr/bin/env bash",
     "# Auto-generated rollback script for ablate-local-harness.sh",
+    "# Pass --force to overwrite config files modified after the migration.",
     "set -euo pipefail",
+    'FORCE=0; [ "${1:-}" = "--force" ] && FORCE=1',
+    "safe_restore() {",
+    '  local bak="$1" dst="$2" expected="$3" cur=""',
+    '  if [ "$FORCE" != 1 ] && [ -f "$dst" ]; then',
+    '    cur="$(python3 -c \'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())\' "$dst")"',
+    '    if [ "$cur" != "$expected" ]; then',
+    '      echo "SKIP $dst (modified since migration; re-run restore.sh --force or restore manually from $bak)" >&2',
+    "      return 0",
+    "    fi",
+    "  fi",
+    '  cp -p "$bak" "$dst"',
+    "}",
 ]
 mutated = False
 
@@ -108,8 +122,11 @@ def log(tag: str, msg: str):
     print(f"[{prefix}] {tag:10s} {msg}")
 
 
+def sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def running_clients():
-    """Return active claude/codex process names owned by current user."""
     found = []
     for name in ("claude", "codex"):
         r = subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", name], capture_output=True, check=False)
@@ -139,8 +156,8 @@ def find_symlinks_pointing_to(real_target: pathlib.Path):
     return links
 
 
-def backup_file(src: pathlib.Path) -> str:
-    """Copy src to owner-only backup dir and return its restore command (caller records on success)."""
+def backup_file(src: pathlib.Path) -> pathlib.Path:
+    """Copy src to owner-only backup dir and return the backup path."""
     ensure_owner_dir(ARCHIVE_DIR)
     ensure_owner_dir(BACKUP_DIR)
     rel = str(src).lstrip("/").replace("/", "__")
@@ -155,11 +172,13 @@ def backup_file(src: pathlib.Path) -> str:
         except Exception:
             pathlib.Path(tmp_name).unlink(missing_ok=True)
             raise
-    return f"cp -p {shlex.quote(str(dst))} {shlex.quote(str(src))}"
+    return dst
 
 
 def atomic_write_text(path: pathlib.Path, content: str, expected_stat=None):
-    """Write and fsync temp file, then verify source still exists and matches expected_stat before replace."""
+    """Write and fsync temp file, reject symlinks, verify expected_stat before replace."""
+    if path.is_symlink():
+        raise RuntimeError(f"{path} is a symlink (managed dotfiles?); refusing to replace symlink")
     mode = stat.S_IMODE(expected_stat.st_mode) if expected_stat is not None else 0o600
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.")
     try:
@@ -169,8 +188,8 @@ def atomic_write_text(path: pathlib.Path, content: str, expected_stat=None):
             fh.flush()
             os.fsync(fh.fileno())
         if expected_stat is not None:
-            if not path.exists():
-                raise RuntimeError(f"{path} was removed concurrently; aborting write safely")
+            if not path.exists() or path.is_symlink():
+                raise RuntimeError(f"{path} was removed or replaced concurrently; aborting write safely")
             cur = path.stat()
             if (cur.st_mtime_ns, cur.st_size) != (expected_stat.st_mtime_ns, expected_stat.st_size):
                 raise RuntimeError(f"concurrent modification detected on {path}; aborting write safely")
@@ -206,22 +225,42 @@ if APPLY and not ALLOW_RUNNING:
         )
         sys.exit(1)
 
-# ---- Preflight: parse all JSON/text configs BEFORE mutating anything ----
+# ---- Preflight: reject symlinked config files & parse all configs BEFORE mutating ----
+CONFIG_TARGETS = [
+    HOME / ".claude.json",
+    HOME / ".claude/settings.json",
+    HOME / ".claude/CLAUDE.md",
+    HOME / ".claude/RTK.md",
+    HOME / ".codex/config.toml",
+    HOME / ".codex/AGENTS.md",
+    HOME / ".gemini/config/AGENTS.md",
+    HOME / ".gemini/config/mcp_config.json",
+]
+if APPLY:
+    symlinked = [p for p in CONFIG_TARGETS if p.is_symlink()]
+    if symlinked:
+        print(
+            "ERROR: refusing to replace symlinked config file(s): "
+            + ", ".join(str(p) for p in symlinked),
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
 claude_json = HOME / ".claude.json"
 claude_json_data, claude_json_stat = None, None
-if claude_json.exists():
+if claude_json.exists() and not claude_json.is_symlink():
     claude_json_stat = claude_json.stat()
     claude_json_data = json.loads(claude_json.read_text(encoding="utf-8"))
 
 claude_settings = HOME / ".claude/settings.json"
 claude_settings_data, claude_settings_stat = None, None
-if claude_settings.exists():
+if claude_settings.exists() and not claude_settings.is_symlink():
     claude_settings_stat = claude_settings.stat()
     claude_settings_data = json.loads(claude_settings.read_text(encoding="utf-8"))
 
 codex_toml = HOME / ".codex/config.toml"
 codex_toml_txt, codex_toml_stat = None, None
-if codex_toml.exists():
+if codex_toml.exists() and not codex_toml.is_symlink():
     codex_toml_stat = codex_toml.stat()
     codex_toml_txt = codex_toml.read_text(encoding="utf-8")
 
@@ -295,9 +334,15 @@ try:
                 atomic_write_text(pro_eval_dst, pro_eval_text)
                 mutated = True
                 restore_cmds.append(
-                    f"rm -f {shlex.quote(str(pro_eval_dst))} && rmdir --ignore-fail-on-non-empty {shlex.quote(str(pro_eval_dst.parent))}"
+                    f"rm -f {shlex.quote(str(pro_eval_dst))} && (rmdir {shlex.quote(str(pro_eval_dst.parent))} 2>/dev/null || true)"
                 )
                 manifest_lines.append(f"pro-eval\tmaestro:{PRO_EVAL_REV[:7]}:skills/pro-eval\tcopied to {pro_eval_dst}\tcb-finance only")
+        else:
+            log(
+                "WARN",
+                f"could not locate pro-eval (missing local copy and git rev {PRO_EVAL_REV[:7]} in shallow clone); "
+                f"fetch full history if you want to copy pro-eval into {pro_eval_dst}",
+            )
 
     # ---- Step 3: Claude MCPs (~/.claude.json) ----
     if claude_json_data is not None:
@@ -306,15 +351,14 @@ try:
         if to_drop:
             log("CLAUDE-MCP", f"{claude_json}: remove unused mcpServers {to_drop}")
             if APPLY:
-                rcmd = backup_file(claude_json)
+                bak = backup_file(claude_json)
                 for k in to_drop:
                     mcps.pop(k, None)
-                atomic_write_text(
-                    claude_json,
-                    json.dumps(claude_json_data, indent=2) + "\n",
-                    expected_stat=claude_json_stat,
+                out_txt = json.dumps(claude_json_data, indent=2) + "\n"
+                atomic_write_text(claude_json, out_txt, expected_stat=claude_json_stat)
+                restore_cmds.append(
+                    f"safe_restore {shlex.quote(str(bak))} {shlex.quote(str(claude_json))} {sha256_text(out_txt)}"
                 )
-                restore_cmds.append(rcmd)
                 mutated = True
 
     # ---- Step 4: Claude plugins & orphaned goal-loop Stop hook (~/.claude/settings.json) ----
@@ -352,13 +396,12 @@ try:
                 settings_changed = True
 
         if settings_changed and APPLY:
-            rcmd = backup_file(claude_settings)
-            atomic_write_text(
-                claude_settings,
-                json.dumps(claude_settings_data, indent=2) + "\n",
-                expected_stat=claude_settings_stat,
+            bak = backup_file(claude_settings)
+            out_txt = json.dumps(claude_settings_data, indent=2) + "\n"
+            atomic_write_text(claude_settings, out_txt, expected_stat=claude_settings_stat)
+            restore_cmds.append(
+                f"safe_restore {shlex.quote(str(bak))} {shlex.quote(str(claude_settings))} {sha256_text(out_txt)}"
             )
-            restore_cmds.append(rcmd)
             mutated = True
 
     # ---- Step 5: Codex plugins (~/.codex/config.toml) ----
@@ -367,60 +410,65 @@ try:
         if re.search(pat, codex_toml_txt):
             log("CODEX-PLG", f"{codex_toml}: disable vibe-security-audit@personal (unused since 2026-06-03); keep robinhood-trading MCP")
             if APPLY:
-                rcmd = backup_file(codex_toml)
-                atomic_write_text(
-                    codex_toml,
-                    re.sub(pat, r"\1false", codex_toml_txt),
-                    expected_stat=codex_toml_stat,
+                bak = backup_file(codex_toml)
+                out_txt = re.sub(pat, r"\1false", codex_toml_txt)
+                atomic_write_text(codex_toml, out_txt, expected_stat=codex_toml_stat)
+                restore_cmds.append(
+                    f"safe_restore {shlex.quote(str(bak))} {shlex.quote(str(codex_toml))} {sha256_text(out_txt)}"
                 )
-                restore_cmds.append(rcmd)
                 mutated = True
 
     # ---- Step 6: Claude CLAUDE.md + slim RTK.md ----
     claude_md = HOME / ".claude/CLAUDE.md"
-    if claude_md.exists():
+    if claude_md.exists() and not claude_md.is_symlink():
         st = claude_md.stat()
         txt = claude_md.read_text(encoding="utf-8")
         if "@wsl-dev-serve.md" in txt:
             log("CLAUDE-MD", f"{claude_md}: replace always-on @wsl-dev-serve.md (2.5 KB) with 1-line conditional pointer")
             if APPLY:
-                rcmd = backup_file(claude_md)
+                bak = backup_file(claude_md)
                 new_txt = txt.replace(
                     "@wsl-dev-serve.md",
                     "WSL2 local preview servers: bind `0.0.0.0`, share `http://localhost:<port>`; if Windows loopback fails, read `~/.claude/wsl-dev-serve.md`.",
                 )
                 atomic_write_text(claude_md, new_txt, expected_stat=st)
-                restore_cmds.append(rcmd)
+                restore_cmds.append(
+                    f"safe_restore {shlex.quote(str(bak))} {shlex.quote(str(claude_md))} {sha256_text(new_txt)}"
+                )
                 mutated = True
 
     claude_rtk = HOME / ".claude/RTK.md"
-    if claude_rtk.exists() and len(claude_rtk.read_text(encoding="utf-8")) > 350:
+    if claude_rtk.exists() and not claude_rtk.is_symlink() and len(claude_rtk.read_text(encoding="utf-8")) > 350:
         st = claude_rtk.stat()
         log("CLAUDE-RTK", f"{claude_rtk}: slim to concise meta-commands (PreToolUse hook already rewrites Bash commands)")
         if APPLY:
-            rcmd = backup_file(claude_rtk)
-            atomic_write_text(
-                claude_rtk,
+            bak = backup_file(claude_rtk)
+            out_txt = (
                 "# RTK\n\n"
                 "Shell commands are transparently rewritten by the Claude `PreToolUse` hook.\n"
-                "Meta commands: `rtk gain`, `rtk gain --history`, `rtk proxy <cmd>` (raw unfiltered output).\n",
-                expected_stat=st,
+                "Meta commands: `rtk gain`, `rtk gain --history`, `rtk proxy <cmd>` (raw unfiltered output).\n"
             )
-            restore_cmds.append(rcmd)
+            atomic_write_text(claude_rtk, out_txt, expected_stat=st)
+            restore_cmds.append(
+                f"safe_restore {shlex.quote(str(bak))} {shlex.quote(str(claude_rtk))} {sha256_text(out_txt)}"
+            )
             mutated = True
 
     # ---- Step 7: Codex AGENTS.md (drop @DURABLE_LEARNING.md after promoting P-004/P-008/P-009) ----
     codex_md = HOME / ".codex/AGENTS.md"
-    if codex_md.exists():
+    if codex_md.exists() and not codex_md.is_symlink():
         st = codex_md.stat()
         txt = codex_md.read_text(encoding="utf-8")
         dl_line = "@/home/wdong/.codex/policies/DURABLE_LEARNING.md\n"
         if dl_line in txt:
             log("CODEX-MD", f"{codex_md}: drop always-on @DURABLE_LEARNING.md (general rules promoted into shared coding-guidelines.md; history kept on disk)")
             if APPLY:
-                rcmd = backup_file(codex_md)
-                atomic_write_text(codex_md, txt.replace(dl_line, ""), expected_stat=st)
-                restore_cmds.append(rcmd)
+                bak = backup_file(codex_md)
+                out_txt = txt.replace(dl_line, "")
+                atomic_write_text(codex_md, out_txt, expected_stat=st)
+                restore_cmds.append(
+                    f"safe_restore {shlex.quote(str(bak))} {shlex.quote(str(codex_md))} {sha256_text(out_txt)}"
+                )
                 mutated = True
 
     # ---- Step 8: Gemini ~/.gemini/config/AGENTS.md + mcp_config.json ----
@@ -434,27 +482,36 @@ try:
         "AWS access on this WSL machine: read /home/wdong/.config/aws/AGENT_ACCESS.md before AWS operations. The CLI, named dev profile, and SSO cache are shared across sessions under this user.",
     ]
     existed_gemini = gemini_md.exists()
-    cur_gemini = gemini_md.read_text(encoding="utf-8") if existed_gemini else ""
-    st_gemini = gemini_md.stat() if existed_gemini else None
+    cur_gemini = gemini_md.read_text(encoding="utf-8") if existed_gemini and not gemini_md.is_symlink() else ""
+    st_gemini = gemini_md.stat() if existed_gemini and not gemini_md.is_symlink() else None
     missing_g = [l for l in desired_gemini_lines if l and l not in cur_gemini]
     if missing_g:
         log("GEMINI-MD", f"{gemini_md}: add {len(missing_g)} shared instruction line(s) for parity with Claude & Codex")
         if APPLY:
             ensure_owner_dir(gemini_dir)
-            rcmd = backup_file(gemini_md) if existed_gemini else f"rm -f {shlex.quote(str(gemini_md))}"
+            bak = backup_file(gemini_md) if existed_gemini else None
             sep = "\n" if cur_gemini and not cur_gemini.endswith("\n") else ""
-            atomic_write_text(gemini_md, cur_gemini + sep + "\n".join(desired_gemini_lines) + "\n", expected_stat=st_gemini)
-            restore_cmds.append(rcmd)
+            out_txt = cur_gemini + sep + "\n".join(desired_gemini_lines) + "\n"
+            atomic_write_text(gemini_md, out_txt, expected_stat=st_gemini)
+            if bak is not None:
+                restore_cmds.append(
+                    f"safe_restore {shlex.quote(str(bak))} {shlex.quote(str(gemini_md))} {sha256_text(out_txt)}"
+                )
+            else:
+                restore_cmds.append(f"rm -f {shlex.quote(str(gemini_md))}")
             mutated = True
 
     gemini_mcp = gemini_dir / "mcp_config.json"
-    if gemini_mcp.exists() and gemini_mcp.stat().st_size == 0:
+    if gemini_mcp.exists() and not gemini_mcp.is_symlink() and gemini_mcp.stat().st_size == 0:
         st_gm = gemini_mcp.stat()
         log("GEMINI-MCP", f"{gemini_mcp}: initialize 0-byte file with valid JSON {{\"mcpServers\": {{}}}}")
         if APPLY:
-            rcmd = backup_file(gemini_mcp)
-            atomic_write_text(gemini_mcp, '{\n  "mcpServers": {}\n}\n', expected_stat=st_gm)
-            restore_cmds.append(rcmd)
+            bak = backup_file(gemini_mcp)
+            out_txt = '{\n  "mcpServers": {}\n}\n'
+            atomic_write_text(gemini_mcp, out_txt, expected_stat=st_gm)
+            restore_cmds.append(
+                f"safe_restore {shlex.quote(str(bak))} {shlex.quote(str(gemini_mcp))} {sha256_text(out_txt)}"
+            )
             mutated = True
 
 finally:

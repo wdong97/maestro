@@ -1289,7 +1289,7 @@ case "$sub" in
   clean)               cmd_clean "$@";;
   doctor)              cmd_doctor "$@";;
   install-review-hook) cmd_install_hook "$@";;
-  *) cat >&2 <<USAGE
+  *) cat >&2 <<'USAGE'
 ensemble — Claude + Codex together (tmux-visible)
   duel [--rw] [--name N] [--mc M] [--mx M] [--eff low|medium|high|xhigh] [--wait] "PROMPT"
        both models answer the same prompt in side-by-side panes; --rw isolates

@@ -165,18 +165,36 @@ gm_range = [None, None]; gm_files = 0
 _GM_READ_TOOLS = {'read_file', 'view_file', 'default_api:read_file', 'default_api:view_file'}
 
 
-def _walk_gm_read_args(obj, out):
-    if isinstance(obj, dict):
-        name = obj.get('name') or obj.get('tool_name') or obj.get('toolName')
-        if name in _GM_READ_TOOLS:
-            args = obj.get('args') or obj.get('arguments') or obj.get('input') or obj.get('parameters')
+def _extract_gm_call(call, out):
+    if not isinstance(call, dict):
+        return
+    name = call.get('name') or call.get('tool_name') or call.get('toolName')
+    if isinstance(name, str) and name in _GM_READ_TOOLS:
+        args = call.get('args') or call.get('arguments') or call.get('input') or call.get('parameters')
+        if args is not None:
             for s in skill_path.findall(json.dumps(args)):
                 out.add(norm(s))
-        for v in obj.values():
-            _walk_gm_read_args(v, out)
+
+
+def _walk_gm_tool_calls(obj, out):
+    if isinstance(obj, dict):
+        # Inspect explicit tool-call containers; skip tool result payloads
+        for key in ('tool_calls', 'toolCalls', 'functionCalls', 'function_calls'):
+            val = obj.get(key)
+            if isinstance(val, list):
+                for item in val:
+                    _extract_gm_call(item, out)
+        if obj.get('type') in ('tool_use', 'tool_call', 'function_call'):
+            _extract_gm_call(obj, out)
+        if isinstance(obj.get('functionCall'), dict):
+            _extract_gm_call(obj['functionCall'], out)
+        for k, v in obj.items():
+            if k in ('tool_result', 'toolResult', 'functionResponse', 'function_response', 'output', 'response'):
+                continue
+            _walk_gm_tool_calls(v, out)
     elif isinstance(obj, list):
         for item in obj:
-            _walk_gm_read_args(item, out)
+            _walk_gm_tool_calls(item, out)
 
 
 for f in glob.glob(H + '/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl'):
@@ -196,7 +214,7 @@ for f in glob.glob(H + '/.gemini/antigravity-cli/brain/*/.system_generated/logs/
                     rec = json.loads(line)
                 except ValueError:
                     continue
-                _walk_gm_read_args(rec, seen_in_conv)
+                _walk_gm_tool_calls(rec, seen_in_conv)
     except OSError:
         continue
     for s in seen_in_conv:
