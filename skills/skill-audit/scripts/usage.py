@@ -162,6 +162,23 @@ for f in glob.glob(H + '/.codex/sessions/**/*.jsonl', recursive=True):
 # ---------- Gemini / Antigravity ----------
 gm_read = collections.Counter(); gm_dates = collections.defaultdict(list)
 gm_range = [None, None]; gm_files = 0
+_GM_READ_TOOLS = {'read_file', 'view_file', 'default_api:read_file', 'default_api:view_file'}
+
+
+def _walk_gm_read_args(obj, out):
+    if isinstance(obj, dict):
+        name = obj.get('name') or obj.get('tool_name') or obj.get('toolName')
+        if name in _GM_READ_TOOLS:
+            args = obj.get('args') or obj.get('arguments') or obj.get('input') or obj.get('parameters')
+            for s in skill_path.findall(json.dumps(args)):
+                out.add(norm(s))
+        for v in obj.values():
+            _walk_gm_read_args(v, out)
+    elif isinstance(obj, list):
+        for item in obj:
+            _walk_gm_read_args(item, out)
+
+
 for f in glob.glob(H + '/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl'):
     gm_files += 1
     try:
@@ -175,11 +192,11 @@ for f in glob.glob(H + '/.gemini/antigravity-cli/brain/*/.system_generated/logs/
             for line in fh:
                 if 'SKILL.md' not in line:
                     continue
-                # Count tool-call file reads only (ignore pasted diffs/prose mentions)
-                if not any(tok in line for tok in ('"read_file"', '"view_file"', '"tool_call"', '"functionCall"')):
+                try:
+                    rec = json.loads(line)
+                except ValueError:
                     continue
-                for s in skill_path.findall(line):
-                    seen_in_conv.add(norm(s))
+                _walk_gm_read_args(rec, seen_in_conv)
     except OSError:
         continue
     for s in seen_in_conv:

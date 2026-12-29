@@ -74,7 +74,10 @@ prune_root() {
   for entry in "$root"/*; do
     [ -L "$entry" ] || continue
     case "$(readlink "$entry")" in "$REPO"/*) ;; *) continue;; esac
-    [ -e "$entry" ] && continue          # -e follows the link: target still exists
+    if [ -e "$entry" ]; then
+      # Prune skill symlinks whose SKILL.md was removed (e.g. compat-shim-only dir).
+      case "$(readlink "$entry")" in "$REPO"/skills/*) [ -f "$entry/SKILL.md" ] && continue ;; *) continue ;; esac
+    fi
     rm -f "$entry"; note "prune $entry (removed from the repo)"
     # put back whatever this link displaced, or it is stranded forever: uninstall can no
     # longer find it once our symlink is gone.
@@ -86,6 +89,7 @@ prune_root() {
 
 echo "[skills] -> claude, codex, and the shared ~/.agents root (gemini/antigravity)"
 for d in "$REPO"/skills/*/; do
+  [ -f "$d/SKILL.md" ] || continue
   name="$(basename "$d")"
   link "$d" "$CLAUDE/skills/$name"
   link "$d" "$CODEX/skills/$name"
