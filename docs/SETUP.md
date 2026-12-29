@@ -59,7 +59,7 @@ cd ~/maestro
 
 - **Skills** → symlinked into `~/.claude/skills/` and `~/.codex/skills/` (both agents
   see `ensemble`, `duel`, `spawn`, `delegate`, `board`, `ensemble-review`,
-  `ensemble-doctor`, `plain-docs`, `eli5`, `closeout`, `next-steps`, `start-task`,
+  `ensemble-doctor`, `plain-docs`, `eli5`, `closeout`, `next-steps`, `start-task`, `evidence-first`,
   `agent-sync`, `copywriting`, `skill-audit`, `relay`, `goal-loop`).
 - **Slash commands** → `~/.claude/commands/` — one per file in `commands/`.
 - **CLIs** → `~/.local/bin/`: `ensemble`, `board`, `ensemble-tui` (the `dash` TUI),

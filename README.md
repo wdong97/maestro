@@ -86,7 +86,7 @@ pre-push hook come from `./install.sh`.
 
 [docs/TOUR.md](docs/TOUR.md) walks every command and skill: duel, delegate, spawn, relay,
 jobs and dashboards, reap, the board, standup, plain-docs, eli5, recap, closeout,
-next-steps, start-task, skill-audit, goal-loop. [docs/SETUP.md](docs/SETUP.md) covers each
+next-steps, start-task, evidence-first, skill-audit, goal-loop. [docs/SETUP.md](docs/SETUP.md) covers each
 install step and what to do when one fails.
 
 ## Verify / undo
