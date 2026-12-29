@@ -52,7 +52,8 @@ ALLOW_RUNNING = sys.argv[2] == "1"
 REPO = pathlib.Path(sys.argv[3])
 HOME = pathlib.Path.home()
 STAMP = datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
-ARCHIVE_DIR = HOME / "skill-archive" / STAMP
+ARCHIVE_ROOT = HOME / "skill-archive"
+ARCHIVE_DIR = ARCHIVE_ROOT / f"{STAMP}-{os.getpid()}"
 BACKUP_DIR = ARCHIVE_DIR / "config-backups"
 # Pre-removal maestro revision containing skills/pro-eval/SKILL.md
 PRO_EVAL_REV = "e28aee3adbdd8b640dea8b5da0c4ba8ae1a73c48"
@@ -103,7 +104,11 @@ restore_cmds = [
     "set -euo pipefail",
     'FORCE=0; [ "${1:-}" = "--force" ] && FORCE=1',
     "safe_restore() {",
-    '  local bak="$1" dst="$2" expected="$3" cur=""',
+    '  local bak="$1" dst="$2" expected="$3" cur="" tmp=""',
+    '  if [ -L "$dst" ]; then',
+    '    echo "SKIP $dst (destination is now a symlink; restore manually from $bak)" >&2',
+    "    return 0",
+    "  fi",
     '  if [ "$FORCE" != 1 ] && [ -f "$dst" ]; then',
     '    cur="$(python3 -c \'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())\' "$dst")"',
     '    if [ "$cur" != "$expected" ]; then',
@@ -111,7 +116,20 @@ restore_cmds = [
     "      return 0",
     "    fi",
     "  fi",
-    '  cp -p "$bak" "$dst"',
+    '  tmp="$(mktemp "$(dirname "$dst")/.restore.XXXXXX")"',
+    '  cp -p "$bak" "$tmp" && mv -f "$tmp" "$dst"',
+    "}",
+    "safe_remove() {",
+    '  local dst="$1" expected="$2" cur=""',
+    '  [ -f "$dst" ] && [ ! -L "$dst" ] || return 0',
+    '  if [ "$FORCE" != 1 ]; then',
+    '    cur="$(python3 -c \'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())\' "$dst")"',
+    '    if [ "$cur" != "$expected" ]; then',
+    '      echo "SKIP rm $dst (modified since migration; re-run restore.sh --force to remove)" >&2',
+    "      return 0",
+    "    fi",
+    "  fi",
+    '  rm -f "$dst"',
     "}",
 ]
 mutated = False
@@ -236,15 +254,14 @@ CONFIG_TARGETS = [
     HOME / ".gemini/config/AGENTS.md",
     HOME / ".gemini/config/mcp_config.json",
 ]
-if APPLY:
-    symlinked = [p for p in CONFIG_TARGETS if p.is_symlink()]
-    if symlinked:
-        print(
-            "ERROR: refusing to replace symlinked config file(s): "
-            + ", ".join(str(p) for p in symlinked),
-            file=sys.stderr,
-        )
+symlinked = [p for p in CONFIG_TARGETS if p.is_symlink()]
+if symlinked:
+    msg = "refusing to replace symlinked config file(s): " + ", ".join(str(p) for p in symlinked)
+    if APPLY:
+        print(f"ERROR: {msg}", file=sys.stderr)
         sys.exit(1)
+    else:
+        print(f"[DRY-RUN] BLOCKER    {msg}", file=sys.stderr)
 
 claude_json = HOME / ".claude.json"
 claude_json_data, claude_json_stat = None, None
@@ -334,7 +351,7 @@ try:
                 atomic_write_text(pro_eval_dst, pro_eval_text)
                 mutated = True
                 restore_cmds.append(
-                    f"rm -f {shlex.quote(str(pro_eval_dst))} && (rmdir {shlex.quote(str(pro_eval_dst.parent))} 2>/dev/null || true)"
+                    f"safe_remove {shlex.quote(str(pro_eval_dst))} {sha256_text(pro_eval_text)} && (rmdir {shlex.quote(str(pro_eval_dst.parent))} 2>/dev/null || true)"
                 )
                 manifest_lines.append(f"pro-eval\tmaestro:{PRO_EVAL_REV[:7]}:skills/pro-eval\tcopied to {pro_eval_dst}\tcb-finance only")
         else:
@@ -482,9 +499,12 @@ try:
         "AWS access on this WSL machine: read /home/wdong/.config/aws/AGENT_ACCESS.md before AWS operations. The CLI, named dev profile, and SSO cache are shared across sessions under this user.",
     ]
     existed_gemini = gemini_md.exists()
-    cur_gemini = gemini_md.read_text(encoding="utf-8") if existed_gemini and not gemini_md.is_symlink() else ""
-    st_gemini = gemini_md.stat() if existed_gemini and not gemini_md.is_symlink() else None
-    missing_g = [l for l in desired_gemini_lines if l and l not in cur_gemini]
+    if gemini_md.is_symlink():
+        missing_g = []
+    else:
+        cur_gemini = gemini_md.read_text(encoding="utf-8") if existed_gemini else ""
+        st_gemini = gemini_md.stat() if existed_gemini else None
+        missing_g = [l for l in desired_gemini_lines if l and l not in cur_gemini]
     if missing_g:
         log("GEMINI-MD", f"{gemini_md}: add {len(missing_g)} shared instruction line(s) for parity with Claude & Codex")
         if APPLY:
@@ -498,7 +518,7 @@ try:
                     f"safe_restore {shlex.quote(str(bak))} {shlex.quote(str(gemini_md))} {sha256_text(out_txt)}"
                 )
             else:
-                restore_cmds.append(f"rm -f {shlex.quote(str(gemini_md))}")
+                restore_cmds.append(f"safe_remove {shlex.quote(str(gemini_md))} {sha256_text(out_txt)}")
             mutated = True
 
     gemini_mcp = gemini_dir / "mcp_config.json"

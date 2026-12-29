@@ -178,6 +178,8 @@ def _extract_gm_call(call, out):
 
 def _walk_gm_tool_calls(obj, out):
     if isinstance(obj, dict):
+        if obj.get('type') in ('tool_result', 'toolResult', 'function_response', 'functionResponse') or obj.get('role') == 'tool':
+            return
         # Inspect explicit tool-call containers; skip tool result payloads
         for key in ('tool_calls', 'toolCalls', 'functionCalls', 'function_calls'):
             val = obj.get(key)
