@@ -1,6 +1,6 @@
 ---
 name: plain-docs
-description: Draft or revise a document in plain, user-friendly language — README, setup or how-to guide, help article, release note, proposal/RFC, runbook, internal memo, announcement. Use when writing a document a person will read, when asked to make a draft clearer, simpler, friendlier, shorter, or less corporate, or when reviewing a draft before it goes to users, customers, or teammates. Not for code, code comments, or generated API reference unless the prose around them is the problem.
+description: Draft or revise human-facing docs (README, guide, release note, proposal/RFC, runbook, memo) in plain, clear language. Not for code comments or generated API reference.
 ---
 
 # plain-docs — write documents people can actually use

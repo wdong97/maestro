@@ -1,6 +1,6 @@
 ---
 name: agent-sync
-description: Keep Claude Code, Codex, and other coding agents synchronized through explicit handoff packets, session IDs, current repo state, verification status, and safe cross-agent consultation. Use when the user asks to sync agents, continue from another agent, link Claude and Codex sessions, hand work between agents, compare agent findings, or get any agent caught up without assuming hidden shared memory.
+description: Sync Claude Code, Codex, and Gemini (Antigravity) sessions via explicit handoff packets, session IDs, repo state, and safe read-only cross-agent consults. Use when handing work between agents, continuing from another agent, or comparing findings.
 ---
 
 # Agent Sync
@@ -88,6 +88,13 @@ Codex:
 codex resume "$CODEX_SESSION_ID" "$PROMPT"
 codex resume --last "$PROMPT"
 codex exec -C "$REPO" --skip-git-repo-check --sandbox read-only -o "$OUT" "$PROMPT"
+```
+
+Gemini (Antigravity CLI):
+
+```bash
+# Transcripts live under ~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript.jsonl
+# Global config lives under ~/.gemini/config/ (AGENTS.md, mcp_config.json, hooks.json)
 ```
 
 Use interactive resumes only when the environment supports an interactive TTY.

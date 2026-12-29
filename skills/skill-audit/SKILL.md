@@ -1,6 +1,6 @@
 ---
 name: skill-audit
-description: Audit which agent skills are actually used, unused, duplicated, or broken across Claude and Codex, and mine chat logs for recurring requests. Use when the user asks which skills they use, wants to prune or consolidate skills, or asks for a skill audit. Reports only; any archive, merge, or delete waits for approval.
+description: Audit skill and MCP usage, duplicates, broken links, and always-loaded context cost across Claude, Codex, and Gemini. Reports only; pruning waits for approval.
 ---
 
 # skill-audit — what's used, what's dead weight, what keeps getting asked

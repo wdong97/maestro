@@ -1,6 +1,6 @@
 ---
 name: eli5
-description: Re-explain the last thing that happened — your previous message, the current task, a diff, a command, an error, a file, or a term — in plain words a non-expert can follow, with one everyday analogy and the decision it leaves them with. Use when the user says "eli5", "explain like I'm five", "in plain English", "dumb it down", "I don't follow", "what does that actually mean", or asks what something they just saw really does.
+description: Re-explain the last output, diff, error, command, or term in plain words with one everyday analogy and the decision it leaves open. Use on "eli5", "in plain English", "I don't follow", or "what does that mean".
 ---
 
 # eli5 — explain it in plain words

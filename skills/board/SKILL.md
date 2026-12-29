@@ -1,6 +1,6 @@
 ---
 name: board
-description: Track multi-agent build work on a shared, server-less Kanban + roadmap board that humans and agents both update. Use when coordinating who is doing what across Claude/Codex, planning slices/tasks with quality+performance gates, or when the user asks to see/update the build board, claim a task, mark progress, block/review/finish work, record a gate or sign-off, or set up the board for a repo.
+description: Track multi-agent build work across Claude, Codex, and Gemini on a shared Kanban + roadmap board (`board` CLI). Use when claiming, progressing, blocking, gating, signing off, or viewing project board cards.
 ---
 
 # board — shared live build board (Kanban + roadmap)

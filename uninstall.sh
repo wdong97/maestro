@@ -70,6 +70,8 @@ for f in "$REPO"/bin/*; do
 done
 unlink_if_ours "$HOME/.claude/coding-guidelines.md"
 unlink_if_ours "$HOME/.codex/coding-guidelines.md"
+unlink_if_ours "$HOME/.gemini/config/coding-guidelines.md"
+unlink_if_ours "$HOME/.claude/hooks/sync-agent-context.sh"
 unlink_if_ours "$GITHOOKS/pre-push"
 
 # Put core.hooksPath back only if install.sh is the one that changed it —

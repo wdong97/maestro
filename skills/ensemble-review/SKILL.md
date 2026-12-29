@@ -1,18 +1,18 @@
 ---
 name: ensemble-review
-description: Peer-review the current git diff with the OTHER coding agent (Claude from a Codex session, Codex from a Claude session). Use when the user wants an independent cross-agent code review of pending changes, before committing or pushing.
+description: Peer-review the current git diff with a different model family (Claude, Codex, or both via `ensemble review`). Use before committing or pushing for an independent review.
 ---
 
 # ensemble-review — cross-agent diff review
 
-Drive the `ensemble` CLI (`ensemble` is on PATH; see the `ensemble` skill for docs).
-From a Codex session the natural reviewer is Claude.
+Drive the `ensemble` CLI (`ensemble` is on PATH). Pick a reviewer from a different model
+family than the current session (e.g., `--by claude` from Codex/Gemini, `--by codex` from
+Claude/Gemini, or `--by both`).
 
-1. Run: `ensemble review --by claude [--base REF | --commit SHA | --uncommitted]`
+1. Run: `ensemble review --by <claude|codex|both> [--base REF | --commit SHA | --uncommitted]`
    - no selector = uncommitted vs HEAD
    - `--base origin/main` = review the outgoing branch diff
-   - `--by both` = both agents review
-   Reviewing with claude needs network — escalate if the sandbox blocks it.
+   Reviewing with a peer needs network — escalate if the sandbox blocks it.
 2. Summarize findings ranked by severity with file:line refs, separating
    confirmed bugs from suggestions.
 3. Verify any non-trivial finding against the actual code before acting. Offer to

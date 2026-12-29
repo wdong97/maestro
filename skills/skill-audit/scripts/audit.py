@@ -32,13 +32,15 @@ def rng(x):
 
 print(f'\n=== skill audit -> {OUT}')
 print(f'log window: Claude {rng(meta["cl_range"])} ({meta["n_claude_files"]} transcripts, pruned: older history is gone), '
-      f'Codex {rng(meta["cx_range"])} ({meta["n_codex_files"]} sessions, {meta["exec_files"]} headless exec)')
+      f'Codex {rng(meta["cx_range"])} ({meta["n_codex_files"]} sessions, {meta["exec_files"]} headless exec), '
+      f'Gemini {rng(meta.get("gm_range") or [None, None])} ({meta.get("n_gemini_files", 0)} transcripts)')
 
-print('\n-- top used (total = claude model+slash + codex mention+read; codex reads are not proof of use)')
+print('\n-- top used (total = claude + codex + gemini; codex reads are not proof of use)')
 for r in usage[:10]:
     cx = N(r, 'codex_user_mention') + N(r, 'codex_agent_read')
     print(f'  {r["skill"]:32} {N(r, "total"):5}  claude={N(r, "claude_model") + N(r, "claude_slash")} '
-          f'codex={cx} (in exec runs: {N(r, "codex_uses_in_exec_runs")})  last={r["last_used"]}')
+          f'(alltime={N(r, "claude_alltime")}) codex={cx} (exec={N(r, "codex_uses_in_exec_runs")}) '
+          f'gemini={N(r, "gemini_reads")}  last={r["last_used"]}')
 
 tot = {r['skill']: N(r, 'total') for r in usage}
 never = sorted({r['dir_name'] for r in inv if r['source'] not in ('stray file', 'BROKEN symlink')
