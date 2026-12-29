@@ -170,11 +170,19 @@ for f in glob.glob(H + '/.gemini/antigravity-cli/brain/*/.system_generated/logs/
         dstr = _dt.datetime.fromtimestamp(mt).strftime('%Y-%m-%d')
         if not gm_range[0] or dstr < gm_range[0]: gm_range[0] = dstr
         if not gm_range[1] or dstr > gm_range[1]: gm_range[1] = dstr
-        txt = open(f, errors='replace').read()
+        seen_in_conv = set()
+        with open(f, errors='replace') as fh:
+            for line in fh:
+                if 'SKILL.md' not in line:
+                    continue
+                # Count tool-call file reads only (ignore pasted diffs/prose mentions)
+                if not any(tok in line for tok in ('"read_file"', '"view_file"', '"tool_call"', '"functionCall"')):
+                    continue
+                for s in skill_path.findall(line):
+                    seen_in_conv.add(norm(s))
     except OSError:
         continue
-    for s in set(skill_path.findall(txt)):
-        s = norm(s)
+    for s in seen_in_conv:
         gm_read[s] += 1; gm_dates[s].append(dstr)
 
 # ---------- Claude all-time counters (~/.claude.json) ----------

@@ -127,6 +127,9 @@ if [ -f "$REPO/hooks/sync-agent-context.sh" ]; then
   echo "[context-sync] -> ~/.claude/hooks/sync-agent-context.sh (CLAUDE.md <-> AGENTS.md <-> GEMINI.md)"
   chmod +x "$REPO/hooks/sync-agent-context.sh"
   link "$REPO/hooks/sync-agent-context.sh" "$CLAUDE/hooks/sync-agent-context.sh"
+  if ! grep -q "sync-agent-context.sh" "$CLAUDE/settings.json" 2>/dev/null; then
+    note "NOTE  register SessionStart hook in $CLAUDE/settings.json to run \$HOME/.claude/hooks/sync-agent-context.sh on fresh machines"
+  fi
 fi
 
 echo "[guidelines] -> claude, codex, and gemini + @import"

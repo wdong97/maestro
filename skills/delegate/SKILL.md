@@ -1,6 +1,6 @@
 ---
 name: delegate
-description: Cost-aware delegation across Claude, Codex, and Gemini via `ensemble delegate --to <model>`. Keep planning and hard logic in the current session; dispatch well-specced bulk/mechanical work to a peer model.
+description: Cost-aware delegation from Claude, Codex, or Gemini sessions to a Claude or Codex implementer via `ensemble delegate --to <model>`. Keep planning and hard logic here; dispatch well-specced bulk work.
 ---
 
 # delegate — orchestrator model + implementer model, your choice

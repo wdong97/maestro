@@ -92,3 +92,8 @@ All 12 descriptions were tightened, cutting always-loaded maestro skill metadata
   `coding-guidelines.md` plus conditional `cb-finance` memory and AWS access pointers.
 - **Per-repo `hooks/sync-agent-context.sh`**: versioned in maestro and extended to keep
   `CLAUDE.md`, `AGENTS.md`, and `GEMINI.md` synchronized.
+
+## 5. Upgrade Note (Moving `ensemble` CLI to `bin/ensemble`)
+Because `skills/ensemble/scripts/ensemble.sh` moved to `bin/ensemble`, run `./install.sh`
+immediately after pulling/merging this branch so `~/.local/bin/ensemble` repoints before
+your next `git push` (the global `pre-push` hook invokes `ensemble`).
